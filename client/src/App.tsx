@@ -4,6 +4,7 @@ import { computeOrderSummary } from "./utils/orderSummary";
 import { OperatorProducts } from "./OperatorProducts";
 import { OrderTimeline } from "./OrderTimeline";
 import { OperatorOrderAudit } from "./OperatorOrderAudit";
+import { PaymentModal } from "./PaymentModal";
 
 interface Product {
   id: string;
@@ -21,6 +22,14 @@ interface OrderItem {
   product: Product;
 }
 
+interface PaymentInfo {
+  id: string;
+  status: "PENDING" | "SUCCESS" | "FAILED" | "REFUND_REQUIRED";
+  method: "PROMPTPAY" | "CREDIT_CARD";
+  session_id: string;
+  gateway_ref: string | null;
+}
+
 interface Order {
   id: string;
   customer_id: string;
@@ -29,6 +38,7 @@ interface Order {
   created_at: string;
   customer?: { id: string; email: string };
   items: OrderItem[];
+  payment?: PaymentInfo | null;
 }
 
 interface User {
@@ -54,11 +64,13 @@ export function App() {
   const [customEmail, setCustomEmail] = useState<string>("");
   const [customPassword, setCustomPassword] = useState<string>("");
   const [pendingCancelOrderId, setPendingCancelOrderId] = useState<string | null>(null);
+  const [payingOrder, setPayingOrder] = useState<Order | null>(null);
 
   const handleTabSelect = (tab: ActiveTab) => {
     setActiveTab(tab);
     setMessage(null);
     setPendingCancelOrderId(null);
+    setPayingOrder(null);
   };
 
   // Custom credentials login (AC-01, AC-02)
@@ -68,6 +80,7 @@ export function App() {
     setMyOrders([]);
     setOperatorOrders([]);
     setPendingCancelOrderId(null);
+    setPayingOrder(null);
     setMessage(null);
     setLoading(true);
     try {
@@ -429,6 +442,7 @@ export function App() {
                   setOperatorOrders([]);
                   setCart({});
                   setPendingCancelOrderId(null);
+                  setPayingOrder(null);
                   setActiveTab("catalog");
                   setMessage({ text: "Signed out successfully.", type: "success" });
                 }}
@@ -908,7 +922,11 @@ export function App() {
                       </td>
                       <td className="order-total">฿{order.total_amount.toLocaleString()}</td>
                       <td>
-                        <span className={`status-badge status-${order.status}`}>{order.status}</span>
+                        {order.status === "CANCELLED" && order.payment?.status === "REFUND_REQUIRED" ? (
+                          <span className="status-badge status-REFUND">CANCELLED (Refund Flagged)</span>
+                        ) : (
+                          <span className={`status-badge status-${order.status}`}>{order.status}</span>
+                        )}
                       </td>
                       <td>
                         <div className="order-actions">
@@ -936,17 +954,27 @@ export function App() {
                                 </div>
                               </div>
                             ) : (
-                              <button
-                                className="btn btn-danger btn-sm"
-                                type="button"
-                                disabled={loading}
-                                onClick={() => setPendingCancelOrderId(order.id)}
-                              >
-                                Cancel Order
-                              </button>
+                              <div className="action-group">
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={loading}
+                                  onClick={() => setPayingOrder(order)}
+                                >
+                                  Pay
+                                </button>
+                                <button
+                                  className="btn btn-danger btn-sm"
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() => setPendingCancelOrderId(order.id)}
+                                >
+                                  Cancel Order
+                                </button>
+                              </div>
                             )
                           )}
-                          <OrderTimeline key={token} orderId={order.id} token={token} />
+                          <OrderTimeline key={`${token}-${order.id}-${order.status}`} orderId={order.id} token={token} />
                         </div>
                       </td>
                     </tr>
@@ -956,6 +984,18 @@ export function App() {
             </div>
           )}
         </div>
+      )}
+
+      {payingOrder && token && (
+        <PaymentModal
+          order={payingOrder}
+          token={token}
+          onClose={() => setPayingOrder(null)}
+          onSettled={() => {
+            void loadMyOrders();
+            void loadProducts();
+          }}
+        />
       )}
     </div>
   );
