@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
 import appSource from "./App.tsx?raw";
+import indexCss from "./index.css?raw";
+import operatorProductsSource from "./OperatorProducts.tsx?raw";
+import orderTimelineSource from "./OrderTimeline.tsx?raw";
+import indexHtml from "../index.html?raw";
 import { parseAndValidateQuantity } from "./utils/orderValidation";
 import {
   getInitialAuthState,
@@ -79,5 +83,49 @@ describe("UAT Defect Issue #27: Security Vulnerability & State Reset (Issue A03)
     expect(appSource.includes("loginAs")).toBe(false);
     expect(appSource.includes("Login Operator")).toBe(false);
     expect(appSource.includes("Login Alice")).toBe(false);
+  });
+});
+
+describe("Issue #56: Final Delivery UI Polish & CSS Regressions", () => {
+  it("TEST-UI56-01: should define missing CSS classes .btn-danger, .btn-success, and .badge-operator in index.css", () => {
+    expect(indexCss).toContain(".btn-danger");
+    expect(indexCss).toContain(".btn-success");
+    expect(indexCss).toContain(".badge-operator");
+  });
+
+  it("TEST-UI56-02: should brand as TokTickIT and remove outdated Lab 5 and debug strings", () => {
+    expect(appSource).toContain("TokTickIT");
+    expect(indexHtml).toContain("TokTickIT");
+    const outdatedTerms = ["Lab 5", "Cloud Run Live", "CPE 334", "Episode 7", "Check C-06"];
+    for (const term of outdatedTerms) {
+      expect(appSource).not.toContain(term);
+      expect(indexHtml).not.toContain(term);
+    }
+  });
+
+  it("TEST-UI56-03: should remove prohibited Unicode emojis from UI sources and HTML", () => {
+    const prohibitedEmojis = ["🛒", "🚀", "🔑", "🎉", "❌", "✅", "⚠️"];
+    const sources = [appSource, operatorProductsSource, orderTimelineSource, indexHtml];
+    for (const src of sources) {
+      for (const emoji of prohibitedEmojis) {
+        expect(src).not.toContain(emoji);
+      }
+    }
+  });
+
+  it("TEST-UI56-04: should improve UX controls, dismissible alerts, and role-aware catalog actions", () => {
+    expect(appSource).not.toContain("window.confirm");
+    expect(appSource).not.toContain("Product Catalog & Buy");
+    expect(appSource).not.toContain("const qty = orderQuantity[product.id]");
+    expect(appSource).not.toContain("Logged in as");
+    expect(appSource).toContain("Dismiss notification");
+    expect(appSource).toContain("Operator view");
+    expect(appSource).toContain("Confirm Cancel");
+  });
+
+  it("TEST-UI56-05: should eliminate inline style={{ blocks across UI components", () => {
+    expect(appSource).not.toContain("style={{");
+    expect(operatorProductsSource).not.toContain("style={{");
+    expect(orderTimelineSource).not.toContain("style={{");
   });
 });
