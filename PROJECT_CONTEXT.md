@@ -1,134 +1,54 @@
 # 🛒 CPE 334 Project Context: E-Commerce / Ordering System (ระบบสั่งซื้อสินค้า)
 
 > **Course:** CPE 334 Introduction to Software Engineering in the Age of AI Agents (Semester 1/2026, KMUTT)  
-> **Team Size:** 2 Students (Pair Work)  
-> **Theme:** E-Commerce or Ordering System (ระบบสั่งซื้อสินค้า)  
+> **Team Size:** 2 Students (Pair Work: `@jiraphat-j` & `@thanapornboont-star`)  
+> **Theme (#4):** E-Commerce or Ordering System (TokTickIT Storefront)  
 > **Assigned User Roles:** `Customer` (ลูกค้า) และ `Operator` (เจ้าหน้าที่จัดการคำสั่งซื้อ/แอดมินร้านค้า)  
-> **Root Directory:** `mini project`
+> **Status:** All Sprints 1–3 features complete on `staging-sprint-3` (`f2083ad` + `#59`), preparing Final Release `v3.0-final` (`#60`)
 
 ---
 
 ## 1. Project Purpose & Overview (เกี่ยวกับโปรเจกต์)
 
-โปรเจกต์นี้เป็นการพัฒนาระบบสั่งซื้อสินค้าออนไลน์ (E-Commerce / Ordering System) แบบ Full-Stack พร้อมทั้งปฏิบัติตามมาตรฐานวิศวกรรมซอฟต์แวร์สมัยใหม่ในยุค AI Agents ตั้งแต่:
-1. การวิเคราะห์ความต้องการและการทำสัญญาทางวิศวกรรม (SRS, Traceability, System-Level SDS, Engineering Contracts)
-2. การพัฒนาซอฟต์แวร์ด้วย Test-Driven Development (TDD) และ Automated Testing ครบทุกระดับ (Unit, Integration, E2E)
-3. การทำงานเป็นคู่ (Pair Collaboration) ผ่าน Git Workflow, Pull Requests และ Peer Review
-4. การสร้างระบบส่งมอบซอฟต์แวร์อัตโนมัติ (Automated CI/CD Pipeline) บน GitHub Actions
-5. การ Deploy ระบบขึ้น Google Cloud Platform (Cloud Run + Cloud SQL PostgreSQL) ภายใต้แนวคิด Security-first (No leaked secrets, WIF) และ Cost Control
+โปรเจกต์นี้เป็นการพัฒนาระบบสั่งซื้อสินค้าออนไลน์ (**TokTickIT E-Commerce / Ordering System**) แบบ Full-Stack พร้อมปฏิบัติตามมาตรฐานวิศวกรรมซอฟต์แวร์ตลอด 3 Sprints และ Labs 5–7:
+1. การวิเคราะห์ความต้องการและทำสัญญาทางวิศวกรรมก่อนโค้ด (`docs/srs.md`, `docs/traceability.md`, `docs/system-sds.md`, `docs/sprints/sprint-*/contracts.md`)
+2. Test-Driven Development (TDD Red $\rightarrow$ Green) และ Automated Tests ครบทั้ง Unit, Live PostgreSQL Integration (Concurrency/Rollback), Frontend, และ Deploy Scripts (**102 backend + 21 frontend + 4 smoke + bash stub checks**)
+3. Pair Collaboration ผ่าน GitHub Issues, Project #7 Kanban Board, Feature Branches จาก Sprint Staging, และ Non-Author Peer Review
+4. Automated CI/CD Pipeline บน GitHub Actions (`.github/workflows/ci-docker.yml`, `deploy.yml`)
+5. Deploy ขึ้น Google Cloud Platform (Cloud Run + Cloud SQL PostgreSQL 16 + Secret Manager + Workload Identity Federation)
 
 ---
 
 ## 2. Actors & Core Roles (บทบาทผู้ใช้งานในระบบ)
 
-ระบบนี้มี 2 บทบาทหลักตามโจทย์ที่ได้รับ:
-
-```mermaid
-flowchart LR
-    subgraph Actors ["ผู้ใช้งานในระบบ"]
-        C["👤 Customer (ลูกค้า)"]
-        O["👨‍💼 Operator (เจ้าหน้าที่/ผู้จัดการร้าน)"]
-    end
-
-    subgraph DomainFlow ["วงจรรอบการสั่งซื้อ (Order Lifecycle)"]
-        P1["เลือกดูสินค้า / สต็อกสินค้า"]
-        P2["สร้างคำสั่งซื้อ (Create Order)"]
-        P3["ตรวจสอบ & ยืนยันคำสั่งซื้อ (Review & Confirm)"]
-        P4["อัปเดตสถานะจัดส่ง / ยกเลิก (Fulfill / Cancel)"]
-    end
-
-    C -->|"ค้นหา & สั่งซื้อ"| P1 --> P2
-    C -->|"ดูประวัติตนเอง"| P3
-    O -->|"ตรวจคำสั่งซื้อทั้งหมด"| P3 --> P4
-    O -->|"จัดการสินค้า & สต็อก"| P1
-```
-
 | บทบาท (Role) | ความรับผิดชอบหลัก & ขอบเขตการทำงาน | สิทธิ์ในการเข้าถึง (Access Control) |
 |---|---|---|
-| **Customer** (ลูกค้า) | - สมัคร/เข้าสู่ระบบ และดูข้อมูลส่วนตัวตนเอง<br/>- ดูรายการสินค้า ราคาสินค้า และจำนวนสต็อกคงเหลือ<br/>- สร้างคำสั่งซื้อใหม่ (เลือกสินค้า, คำนวณยอดเงินรวม)<br/>- ดูประวัติคำสั่งซื้อและสถานะของตัวเอง<br/>- ยกเลิกคำสั่งซื้อของตนเองได้ (เฉพาะสถานะที่อนุญาต เช่น `PENDING`) | - ดู/แก้ได้**เฉพาะคำสั่งซื้อของตนเองเท่านั้น** (Owner Isolation)<br/>- **ไม่มีสิทธิ์**ดูคำสั่งซื้อของลูกค้าคนอื่น<br/>- **ไม่มีสิทธิ์**เปลี่ยนสถานะคำสั่งซื้อเป็น `CONFIRMED` หรือ `SHIPPED` |
-| **Operator** (เจ้าหน้าที่) | - เข้าสู่ระบบเพื่อเข้าแดชบอร์ดจัดการร้านค้า<br/>- ดูรายการคำสั่งซื้อทั้งหมดในระบบ<br/>- อนุมัติ / ปรับเปลี่ยนสถานะคำสั่งซื้อ (`PENDING` $\rightarrow$ `CONFIRMED` $\rightarrow$ `PROCESSING` $\rightarrow$ `SHIPPED` / `CANCELLED`)<br/>- ตรวจสอบและจัดการสต็อกสินค้า | - เข้าถึงคำสั่งซื้อของลูกค้าทุกคนได้<br/>- จัดการสถานะคำสั่งซื้อและสต็อกสินค้าได้<br/>- **ห้าม**สร้างคำสั่งซื้อในฐานะลูกค้าทั่วไปผ่านหน้า Operator (Role Separation) |
+| **Customer** (ลูกค้า) | - สมัคร/เข้าสู่ระบบ (`CUSTOMER`)<br/>- ดูรายการสินค้า active, ราคา, และสต็อกคงเหลือ<br/>- สั่งซื้อแบบชิ้นเดียว (`Buy Now`) หรือตะกร้าหลายรายการ (`Cart`, จำกัดสูงสุด 5 ชิ้น/SKU ต่อออเดอร์ ตาม `BR-LIMIT-05`)<br/>- ชำระเงินจำลอง (`PROMPTPAY` / `CREDIT_CARD`) ผ่าน `PaymentModal` (`F-09`)<br/>- ดูประวัติคำสั่งซื้อ Timeline (`F-08`) และยกเลิกคำสั่งซื้อ `PENDING` พร้อมคืนสต็อกอัตโนมัติ (`F-07`) | - ดู/ชำระ/ยกเลิกได้**เฉพาะคำสั่งซื้อของตนเอง** (`BR-02`, 403 cross-customer)<br/>- **ไม่มีสิทธิ์**เรียก `/api/operator/*` หรือ `/api/operator/orders/:id/audit` (403)<br/>- ไม่เห็น `actor_id` ใน Timeline ของตนเอง |
+| **Operator** (เจ้าหน้าที่) | - จัดการสินค้า: เพิ่ม, แก้ไข, ปรับสต็อกแบบ optimistic (`expectedStock`), และ archive (`F-05`)<br/>- ดูรายการคำสั่งซื้อทั้งหมด + Order & Sales Summary (`Total Orders`, counts, `Fulfilled Revenue`)<br/>- ปรับสถานะเดินหน้า (`PENDING` $\rightarrow$ `CONFIRMED` \| `CANCELLED`, `CONFIRMED` $\rightarrow$ `SHIPPED` \| `CANCELLED`)<br/>- ดู Audit Trail พร้อมตัวตนผู้ดำเนินการ (`F-08`) และสถานะการชำระเงิน (`F-09`) | - เข้าถึง `/api/operator/*` และ `/api/operator/orders/:id/audit` ได้<br/>- **ห้าม**สั่งซื้อ, ชำระเงิน, หรือยกเลิกคำสั่งซื้อในฐานะ Customer (403) |
 
 ---
 
-## 3. Semester Roadmap & Deliverables (ไทม์ไลน์ภาพรวมทั้งเทอม)
+## 3. Completed Milestones Across Sprints 1–3 & Labs 5–7
 
-โปรเจกต์นี้มีงานต่อเนื่องกันตลอดเทอม โดยใช้ Repository และโค้ดชุดเดียวกัน:
-
-```mermaid
-flowchart TD
-    D1["<b>Deliverable 1 (Sprint 1)</b><br/>• กำหนดส่ง: 15 พ.ย. 2569 (80 คะแนน)<br/>• สร้างแกนหลักแอป + รันได้บน Localhost<br/>• มี Login, 2 Roles, สั่งซื้อ, หักสต็อก, เทสต์ผ่าน<br/>• ส่งรายงานเล่ม PDF Parts A-F"]
-    
-    L5["<b>Lab 5: Cloud CI/CD on GCP</b><br/>• กำหนดส่ง: 15 พ.ย. 2569 (100 คะแนน)<br/>• Dockerize แอปจาก Sprint 1<br/>• ทำ CI/CD Pipeline (GitHub Actions + WIF)<br/>• Deploy ขึ้น GCP Cloud Run + Cloud SQL<br/>• ส่ง PDF หลักฐาน 5 ส่วน"]
-    
-    D2["<b>Deliverable 2 (Sprint 2 + Sprint 3 WIP)</b><br/>• กำหนดส่ง: 29 พ.ย. 2569 (70 คะแนน)<br/>• ขยายฟีเจอร์ Sprint 2 เต็มรูปแบบ + แตะ Sprint 3<br/>• Deploy Candidate บน GCP ผ่าน Pipeline<br/>• ส่งรายงานเล่ม PDF Parts A-E"]
-    
-    L6_7["<b>Lab 6 & Lab 7</b><br/>• เพื่อนกลุ่มอื่นทำ UAT ทดสอบระบบเราบน GCP<br/>• รับ Report Defect แล้วแก้บั๊กผ่าน Pipeline<br/>• วิเคราะห์ประวัติ CI Run & Metrics"]
-    
-    FINAL["<b>Final Project Delivery</b><br/>• กำหนดส่ง: 13 ธ.ค. 2569 (100 คะแนน)<br/>• รวมผลงานเสร็จสมบูรณ์ 3 Sprints<br/>• วิดีโอเดโมระบบจริง (YouTube ≤ 4 นาที)<br/>• เล่มรายงานสรุปฉบับสมบูรณ์"]
-
-    D1 --> L5 --> D2 --> L6_7 --> FINAL
-```
+1. **Sprint 1 / Deliverable 1 (`v1.0-sprint1`, `aa640df`, PR `#10`):** Baseline SRS/SDS/Contracts + `F-01` Auth/RBAC, `F-02` Catalog, `F-03` Order Placement, `F-04` Operator Management (`#1`–`#4`, `#9`).
+2. **Lab 5 (`098e43f`, PR `#25`):** Multi-stage `Dockerfile`, `ci-docker.yml` quality gate (incl. failed PR check proof `#23`), WIF `deploy.yml` to Cloud Run (`toktickit`) + Cloud SQL (`toktickit-pg`) (`#11`–`#18`).
+3. **Lab 6 (`ddf4d25`, PR `#36`):** Cross-team UAT fixes (`#26` quantity validation, `#27` auto-login removal & state reset, `#31` price/password sync, `#35` zero hardcoded credentials).
+4. **Sprint 2 (`afb091b`, PR `#44`):** `F-05` Operator Product Management (`#37`), `F-06` Atomic Multi-Item Checkout (`#38`), `F-07` Customer Cancellation & Stock Restore (`#39`), verified on GCP (`#40`).
+5. **Deliverable 2 (`de83f5a`, PR `#50`):** `F-08` Deliverable 2 OrderStatusEvent + Customer Timeline (`#45`), reviewed `F-09` Contract (`#46`), and GCP deployment (`#47`).
+6. **Lab 7 (`1c6972e`, PR `#54`):** Approved maintenance rule `BR-LIMIT-05` (max 5 units/SKU/order, `#51`, `#52`).
+7. **Sprint 3 Final Scope (`f2083ad`, PR `#62`–`#64` + `#59`):**
+   - `#56` / PR `#62` (`da7d19d`): UI polish, missing CSS styles, emoji/Lab-5 cleanup, role-aware catalog, inline cancellation confirm.
+   - `#57` / PR `#63` (`8c6a9a0`): `F-08` all-transition atomic logging, `GET /api/operator/orders/:id/audit`, Operator `Ship` action, Order & Sales Summary.
+   - `#58` / PR `#64` (`f2083ad`): `F-09` payment tables/migration, `/pay`, `/payment`, `/webhooks/payment` (15-row matrix, `timingSafeEqual`, `event_id` dedup, `FOR UPDATE` race safety with `F-07`), dev-only simulator (`404` in prod), Customer `PaymentModal`.
+   - `#59`: Reconciled `docs/srs.md`, `docs/system-sds.md`, `docs/traceability.md`, `docs/sprints/plan.md`, `README.md`, and `deploy/smoke_test.py` `data.token` fix.
 
 ---
 
-## 4. Engineering Standards & Workflows (ข้อตกลงและกระบวนการทำงาน)
+## 4. Final Delivery Remaining Steps (Due 13 Dec 2026, 23:59 ICT)
 
-### 4.1 Git Branching & Quality Gate
-- **`main`**: กิ่งที่พร้อม Deploy และเป็น Production (ถูกล็อกด้วย Ruleset: ห้าม push ตรง, ต้องมี 1 Approval จากเพื่อน, และ CI ต้องเขียว)
-- **`staging`**: กิ่งสำหรับรวมโค้ดที่ผ่านการทดสอบใน Sprint
-- **Feature/Fix Branch**: แตกจาก `staging` เช่น `feat/auth-system`, `feat/order-creation`
-
-### 4.2 Pair Collaboration Protocol (การแบ่งงานกับเพื่อน 2 คน)
-ตามข้อกำหนด **R-09** และ **R-11**:
-1. **Author-Reviewer Alternation:** สลับกันเป็นคนเขียนโค้ด (Author) และคนตรวจ (Reviewer) ในทุก ๆ Feature
-2. **No Self-Approve:** ผู้เปิด PR ห้ามกด Approve PR ของตนเอง
-3. **Substantive Review:** การรีวิวต้องมีสาระจริง (ตรวจสอบความปลอดภัย, ตรรกะทางธุรกิจ, ผลเทสต์)
-4. **Issue-Driven Development:** ทุกงานต้องเริ่มจาก Issue บน GitHub Project Board และปิดด้วยหลักฐาน PR/Screenshot
-
-### 4.3 Test-Driven Development (TDD) & Contract First
-- เขียน **Engineering Contract (AC, STS)** ก่อนลงมือเขียนโค้ดเสมอ
-- ต้องมีหลักฐานการรันเทสต์แบบ **Red $\rightarrow$ Green** (เทสต์ต้องเฟลก่อนเมื่อยังไม่เขียนโค้ด แล้วจึงผ่านเมื่อโค้ดเสร็จ)
-- มีการทดสอบครอบคลุม:
-  - **Domain Rules:** ห้ามสั่งของจำนวนเป็นลบ, สต็อกไม่พอต้อง Reject
-  - **Access Control:** Unauthenticated request ต้องโดน 401, ข้ามสิทธิ์ต้องโดน 403
-
-### 4.4 Cloud Architecture & Security Contract (สำหรับ Lab 5 และอนาคต)
-- **Compute:** Google Cloud Run (Container, Port `$PORT`, Scale to 0)
-- **Database:** Google Cloud SQL (PostgreSQL 16) เก็บข้อมูลถาวร
-- **Secrets:** Google Secret Manager (ห้าม commit `.env` หรือ Key จริงเด็ดขาด)
-- **Authentication to GCP:** Workload Identity Federation (WIF) ปราศจาก JSON Key
-- **Cost Control:** ตั้ง Budget Alert เสมอ, ปิด Storage Auto-Increase, Pause DB เมื่อไม่ใช้งาน
-
----
-
-## 5. Current Project Status & Completed Sprints
-
-### Sprint 1: Baseline Architecture & Core Ordering Workflows (Completed)
-* **Part A–E Engineering Baseline (Issue #1 / PR #5):**
-  * SRS (`docs/srs.md`), Traceability Matrix (`docs/traceability.md`), System SDS (`docs/system-sds.md`), Sprint Plan (`docs/sprints/plan.md`), and Sprint 1 Contracts (`docs/sprints/sprint-1/contracts.md`).
-* **Authentication & RBAC (Issue #2 / PR #6):**
-  * Implemented bcrypt password hashing, JWT token signing, `CUSTOMER` and `OPERATOR` roles, and RBAC middleware.
-* **Product Catalog & Customer Order Workflow (Issue #3 / PR #7):**
-  * Public catalog API, atomic stock verification & deduction via `prisma.$transaction` (BR-01), anti-IDOR isolation, and React SPA client.
-* **Operator Order Management & Status Transitions (Issue #4 / PR #8):**
-  * Store-wide order board, order status state machine enforcement (BR-05), RBAC blocking for customers (BR-06), and Operator UI.
-* **Automated Verification:**
-  * 22 backend automated tests (100% pass) + 1 frontend test (100% pass) + Production build verified.
-  * CI pipeline (`ci-docker.yml`) green.
-
----
-
-## 6. Upcoming Milestones & Roadmap
-
-1. **Deliverable 1 Release & PDF Submission (Due: 15 Nov 2026, 23:59):**
-   * Merge Release PR (`staging-sprint-1` -> `main`).
-   * Tag release `v1.0-sprint1` on `main`.
-   * Compile Deliverable 1 PDF report (Parts A through F) with captured screenshots and execution evidence.
-2. **Lab 5: Cloud CI/CD on GCP (Due: 15 Nov 2026):**
-   * Configure Workload Identity Federation (WIF) and service accounts on GCP.
-   * Provision Cloud SQL PostgreSQL instance and Secret Manager secrets.
-   * Setup GitHub Actions automated deployment pipeline (`deploy.yml`) to Google Cloud Run.
-3. **Deliverable 2: Sprint 2 Expansion & UAT Readiness (Due: 29 Nov 2026):**
-   * Implement Sprint 2 features (Inventory restocking, advanced filtering, cancellation policies).
-4. **Final Delivery & Video Demo (Due: 13 Dec 2026):**
-   * Complete 3-sprint release, comprehensive documentation, and 4-minute demonstration video.
+1. **Issue `#60` — Final Release & Cloud Verification (`@thanapornboont-star` / reviewed by `@jiraphat-j`):**
+   - Confirm Cloud SQL (`toktickit-pg`) is running and `PAYMENT_WEBHOOK_SECRET` is configured in GCP Secret Manager for Cloud Run service `toktickit`.
+   - Open & merge Release PR (`staging-sprint-3` $\rightarrow$ `main`), verify `Deploy demo` CI/CD migration (`toktickit-migrate`) and smoke tests, verify Cloud Run restart/redeploy persistence (`NFR-03`), and create immutable tag `v3.0-final`.
+2. **LEB2 Final Submission (Both Students Together):**
+   - Compile one self-contained Final Delivery PDF (Parts A–E + Appendices with page navigation table).
+   - Record and publish $\le 4$-minute YouTube demo video (viewable with link, both students presenting together on live `v3.0-final`).
