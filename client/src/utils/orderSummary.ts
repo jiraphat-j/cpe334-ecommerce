@@ -12,13 +12,38 @@ export interface OrderSummaryMetrics {
   fulfilledRevenue: number;
 }
 
-export function computeOrderSummary(_orders: SummaryOrder[]): OrderSummaryMetrics {
+export function computeOrderSummary(orders: SummaryOrder[]): OrderSummaryMetrics {
+  let pendingCount = 0;
+  let confirmedCount = 0;
+  let shippedCount = 0;
+  let cancelledCount = 0;
+  let fulfilledRevenue = 0;
+
+  for (const order of orders) {
+    switch (order.status) {
+      case "PENDING":
+        pendingCount += 1;
+        break;
+      case "CONFIRMED":
+        confirmedCount += 1;
+        fulfilledRevenue += order.total_amount;
+        break;
+      case "SHIPPED":
+        shippedCount += 1;
+        fulfilledRevenue += order.total_amount;
+        break;
+      case "CANCELLED":
+        cancelledCount += 1;
+        break;
+    }
+  }
+
   return {
-    totalOrders: 0,
-    pendingCount: 0,
-    confirmedCount: 0,
-    shippedCount: 0,
-    cancelledCount: 0,
-    fulfilledRevenue: 0,
+    totalOrders: orders.length,
+    pendingCount,
+    confirmedCount,
+    shippedCount,
+    cancelledCount,
+    fulfilledRevenue,
   };
 }

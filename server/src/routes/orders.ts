@@ -36,7 +36,16 @@ ordersRouter.post("/:id/cancel", requireRole("CUSTOMER"), async (req, res): Prom
     const order = await prisma.$transaction(async (tx) => {
       const cancelled = await tx.order.update({
         where: { id, customer_id: customerId, status: OrderStatus.PENDING },
-        data: { status: OrderStatus.CANCELLED },
+        data: {
+          status: OrderStatus.CANCELLED,
+          timeline: {
+            create: {
+              from_status: OrderStatus.PENDING,
+              to_status: OrderStatus.CANCELLED,
+              actor_id: customerId,
+            },
+          },
+        },
         include: { items: true },
       });
 
