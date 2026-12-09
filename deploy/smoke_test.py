@@ -81,7 +81,7 @@ def check(base):
     token = None
     try:
         login = json.loads(request(base, '/api/auth/login', {'email': email, 'password': password}))
-        token = login['token']
+        token = (login.get('data') or {}).get('token') or login['token']
         request(base, '/api/auth/me', token=token)
         print('PASS login and authenticated /api/auth/me')
     except (urllib.error.URLError, TimeoutError, ValueError, KeyError):

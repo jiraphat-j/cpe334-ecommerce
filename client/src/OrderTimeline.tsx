@@ -43,7 +43,7 @@ export function OrderTimeline({ orderId, token }: { orderId: string; token: stri
     <div>
       <button
         type="button"
-        className="btn btn-secondary"
+        className="btn btn-secondary btn-sm"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => { setResult(null); setOpen(!open); }}
@@ -51,16 +51,17 @@ export function OrderTimeline({ orderId, token }: { orderId: string; token: stri
         {open ? "Hide timeline" : "View timeline"}
       </button>
       <div id={panelId} hidden={!open} className="order-timeline">
-        {open && !result && <p role="status">Loading status history…</p>}
-        {open && result && "error" in result && <p role="alert">{result.error}</p>}
+        {open && !result && <p role="status" className="order-timeline-status">Loading status history…</p>}
+        {open && result && "error" in result && <p role="alert" className="order-timeline-error">{result.error}</p>}
         {open && result && "events" in result && (
-          result.events.length === 0 ? <p>No status history yet</p> : (
-            <ol>
+          result.events.length === 0 ? <p className="order-timeline-status">No status history yet</p> : (
+            <ol className="order-timeline-list">
               {result.events.map((event, index) => (
-                <li key={`${event.created_at}-${index}`}>
-                  <strong>{event.from_status} → {event.to_status}</strong>
-                  <br />
-                  <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString()}</time>
+                <li key={`${event.created_at}-${index}`} className="order-timeline-item">
+                  <strong className="order-timeline-transition">{event.from_status} → {event.to_status}</strong>
+                  <time className="order-timeline-time" dateTime={event.created_at}>
+                    {new Date(event.created_at).toLocaleString()}
+                  </time>
                 </li>
               ))}
             </ol>

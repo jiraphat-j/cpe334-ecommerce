@@ -105,13 +105,33 @@ export function OperatorProducts({ token }: { token: string }) {
     <section aria-labelledby="operator-products-heading" aria-busy={loading}>
       <div className="product-management-heading">
         <h2 id="operator-products-heading">Product Management</h2>
-        <button type="button" className="btn btn-primary" disabled={loading}
+        <button type="button" className="btn btn-primary btn-sm" disabled={loading}
           onClick={() => setEditor({ mode: "create" })}>Add Product</button>
       </div>
       {alert && (
-        <p role={alert.error ? "alert" : "status"} className={`alert ${alert.error ? "alert-error" : "alert-success"}`}>
-          {alert.text}
-        </p>
+        <div role={alert.error ? "alert" : "status"} className={`alert ${alert.error ? "alert-error" : "alert-success"}`}>
+          <span className="alert-text">{alert.text}</span>
+          <button
+            type="button"
+            className="alert-dismiss"
+            onClick={() => setAlert(null)}
+            aria-label="Dismiss notification"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <line x1="4" y1="4" x2="12" y2="12" />
+              <line x1="12" y1="4" x2="4" y2="12" />
+            </svg>
+          </button>
+        </div>
       )}
       {editor && (
         <form key={editor.mode === "create" ? "create" : `${editor.id}/${editor.mode}`}
@@ -131,34 +151,44 @@ export function OperatorProducts({ token }: { token: string }) {
               defaultValue={selected?.stock ?? 0} /></label>
           )}
           {editor.mode === "archive" && (
-            <p>The product will be removed from the storefront. Existing orders will remain available.</p>
+            <p className="muted-note">The product will be removed from the storefront. Existing orders will remain available.</p>
           )}
           <div className="product-management-actions">
-            <button className={`btn ${editor.mode === "archive" ? "btn-danger" : "btn-primary"}`}
+            <button className={`btn btn-sm ${editor.mode === "archive" ? "btn-danger" : "btn-primary"}`}
               disabled={loading} type="submit">
               {editor.mode === "archive" ? "Confirm archive" : "Save"}
             </button>
-            <button className="btn btn-secondary" type="button" disabled={loading}
+            <button className="btn btn-secondary btn-sm" type="button" disabled={loading}
               onClick={() => setEditor(null)}>Cancel</button>
           </div>
         </form>
       )}
-      {loading && products.length === 0 && <p role="status">Loading products…</p>}
-      {!loading && !alert?.error && products.length === 0 && <p>No products found.</p>}
+      {loading && products.length === 0 && <p role="status" className="muted-note">Loading products…</p>}
+      {!loading && !alert?.error && products.length === 0 && <p className="muted-note">No products found.</p>}
       {products.length > 0 && (
         <div className="grid-products">
           {products.map((product) => (
             <article className="card" key={product.id}>
               <h3 className="card-title">{product.name}</h3>
               {product.description && <p className="card-desc">{product.description}</p>}
-              <p>฿{product.price.toLocaleString()} · Stock: {product.stock} · {product.archived_at ? "Archived" : "Active"}</p>
+              <div className="product-meta">
+                <span className="price">฿{product.price.toLocaleString()}</span>
+                <div className="product-status-badges">
+                  <span className={`stock-tag ${product.stock > 0 ? "stock-in" : "stock-out"}`}>
+                    Stock: {product.stock}
+                  </span>
+                  <span className={`badge ${product.archived_at ? "badge-archived" : "badge-active"}`}>
+                    {product.archived_at ? "Archived" : "Active"}
+                  </span>
+                </div>
+              </div>
               {!product.archived_at && (
                 <div className="product-management-actions">
-                  <button type="button" className="btn btn-secondary" disabled={loading}
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={loading}
                     onClick={() => setEditor({ mode: "details", id: product.id })}>Edit</button>
-                  <button type="button" className="btn btn-secondary" disabled={loading}
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={loading}
                     onClick={() => setEditor({ mode: "stock", id: product.id })}>Adjust Stock</button>
-                  <button type="button" className="btn btn-danger" disabled={loading}
+                  <button type="button" className="btn btn-danger btn-sm" disabled={loading}
                     onClick={() => setEditor({ mode: "archive", id: product.id })}>Archive</button>
                 </div>
               )}

@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { Router, Request, Response } from "express";
 import { prisma } from "../prisma.js";
 import { authenticateToken, requireRole } from "../middleware/auth.js";
-import { OrderStatus, Prisma } from "@prisma/client";
+import { OrderStatus, PaymentMethod, PaymentStatus, Prisma } from "@prisma/client";
+import { processPaymentWebhook } from "../services/paymentSettlement.js";
 
 export const ordersRouter = Router();
 
@@ -9,6 +11,8 @@ export const ordersRouter = Router();
 ordersRouter.use(authenticateToken);
 
 class StockLimitError extends Error {}
+
+const VALID_PAYMENT_METHODS: PaymentMethod[] = [PaymentMethod.PROMPTPAY, PaymentMethod.CREDIT_CARD];
 
 // POST /api/orders/:id/cancel - Customer cancellation and stock restoration (F-07)
 ordersRouter.post("/:id/cancel", requireRole("CUSTOMER"), async (req, res): Promise<void> => {
@@ -34,9 +38,22 @@ ordersRouter.post("/:id/cancel", requireRole("CUSTOMER"), async (req, res): Prom
     }
 
     const order = await prisma.$transaction(async (tx) => {
+      // Serialize with competing F-09 payment webhook settlement on the same order row
+      await tx.$queryRaw`SELECT id FROM "orders" WHERE id = ${id} FOR UPDATE`;
+
       const cancelled = await tx.order.update({
         where: { id, customer_id: customerId, status: OrderStatus.PENDING },
-        data: { status: OrderStatus.CANCELLED },
+        data: {
+          status: OrderStatus.CANCELLED,
+          stock_restored: true,
+          timeline: {
+            create: {
+              from_status: OrderStatus.PENDING,
+              to_status: OrderStatus.CANCELLED,
+              actor_id: customerId,
+            },
+          },
+        },
         include: { items: true },
       });
 
@@ -69,6 +86,320 @@ ordersRouter.post("/:id/cancel", requireRole("CUSTOMER"), async (req, res): Prom
     }
     console.error("Customer cancellation failed:", error);
     res.status(500).json({ success: false, error: { code: "SERVER_ERROR", message: "Failed to cancel order." } });
+  }
+});
+
+// POST /api/orders/:id/pay - Initiate or reuse payment checkout session (F-09, AC-F09-01)
+ordersRouter.post("/:id/pay", requireRole("CUSTOMER"), async (req: Request, res: Response): Promise<void> => {
+  const { id } = req.params;
+  const customerId = req.user!.id;
+  const { method } = req.body ?? {};
+
+  if (!method || !VALID_PAYMENT_METHODS.includes(method as PaymentMethod)) {
+    res.status(400).json({
+      success: false,
+      error: {
+        code: "INVALID_PAYMENT_METHOD",
+        message: "Method must be one of: PROMPTPAY, CREDIT_CARD",
+      },
+    });
+    return;
+  }
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const lockedOrders = await tx.$queryRaw<
+        Array<{ id: string; customer_id: string; status: OrderStatus; total_amount: number }>
+      >`SELECT id, customer_id, status, total_amount FROM "orders" WHERE id = ${id} FOR UPDATE`;
+      const order = lockedOrders[0];
+
+      if (!order) {
+        return {
+          status: 404,
+          body: { success: false, error: { code: "ORDER_NOT_FOUND", message: "Order not found." } },
+        };
+      }
+      if (order.customer_id !== customerId) {
+        return {
+          status: 403,
+          body: {
+            success: false,
+            error: { code: "FORBIDDEN", message: "You can only pay for your own orders." },
+          },
+        };
+      }
+      if (order.status !== OrderStatus.PENDING) {
+        return {
+          status: 409,
+          body: {
+            success: false,
+            error: {
+              code: "INVALID_ORDER_STATUS",
+              message: "Only pending orders can initiate payment.",
+            },
+          },
+        };
+      }
+
+      const existingPayment = await tx.paymentTransaction.findUnique({
+        where: { order_id: id },
+      });
+
+      if (existingPayment) {
+        if (existingPayment.status === PaymentStatus.PENDING) {
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: {
+                sessionId: existingPayment.session_id,
+                orderId: order.id,
+                amount: existingPayment.amount,
+                currency: existingPayment.currency,
+                method: existingPayment.method,
+                status: existingPayment.status,
+              },
+            },
+          };
+        }
+
+        if (existingPayment.status === PaymentStatus.FAILED) {
+          const replacementSessionId = `pay_sess_${randomUUID()}`;
+          const updated = await tx.paymentTransaction.update({
+            where: { id: existingPayment.id },
+            data: {
+              session_id: replacementSessionId,
+              method: method as PaymentMethod,
+              amount: order.total_amount,
+              currency: "THB",
+              status: PaymentStatus.PENDING,
+              gateway_ref: null,
+            },
+          });
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: {
+                sessionId: updated.session_id,
+                orderId: order.id,
+                amount: updated.amount,
+                currency: updated.currency,
+                method: updated.method,
+                status: updated.status,
+              },
+            },
+          };
+        }
+
+        return {
+          status: 409,
+          body: {
+            success: false,
+            error: {
+              code: "PAYMENT_ALREADY_SETTLED",
+              message: "Payment for this order is already settled.",
+            },
+          },
+        };
+      }
+
+      const sessionId = `pay_sess_${randomUUID()}`;
+      try {
+        const created = await tx.paymentTransaction.create({
+          data: {
+            order_id: order.id,
+            session_id: sessionId,
+            amount: order.total_amount,
+            currency: "THB",
+            method: method as PaymentMethod,
+            status: PaymentStatus.PENDING,
+          },
+        });
+        return {
+          status: 200,
+          body: {
+            success: true,
+            data: {
+              sessionId: created.session_id,
+              orderId: order.id,
+              amount: created.amount,
+              currency: created.currency,
+              method: created.method,
+              status: created.status,
+            },
+          },
+        };
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+          const winner = await tx.paymentTransaction.findUniqueOrThrow({ where: { order_id: id } });
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: {
+                sessionId: winner.session_id,
+                orderId: order.id,
+                amount: winner.amount,
+                currency: winner.currency,
+                method: winner.method,
+                status: winner.status,
+              },
+            },
+          };
+        }
+        throw err;
+      }
+    });
+
+    res.status(result.status).json(result.body);
+  } catch (error) {
+    console.error("Payment initiation error:", error);
+    res.status(500).json({
+      success: false,
+      error: { code: "SERVER_ERROR", message: "Failed to initiate payment." },
+    });
+  }
+});
+
+// GET /api/orders/:id/payment - Read payment transaction status (F-09, AC-F09-02)
+ordersRouter.get("/:id/payment", async (req: Request, res: Response): Promise<void> => {
+  const { id } = req.params;
+  const user = req.user;
+
+  if (!user) {
+    res.status(401).json({
+      success: false,
+      error: { code: "UNAUTHORIZED", message: "Authentication required." },
+    });
+    return;
+  }
+
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id },
+      include: { payment: true },
+    });
+
+    if (!order) {
+      res.status(404).json({
+        success: false,
+        error: { code: "ORDER_NOT_FOUND", message: "Order not found." },
+      });
+      return;
+    }
+
+    if (user.role !== "OPERATOR" && order.customer_id !== user.id) {
+      res.status(403).json({
+        success: false,
+        error: {
+          code: "FORBIDDEN",
+          message: "Access denied. You can only inspect payments belonging to your account.",
+        },
+      });
+      return;
+    }
+
+    if (!order.payment) {
+      res.status(200).json({
+        success: true,
+        data: { payment: null, status: "UNPAID" },
+      });
+      return;
+    }
+
+    res.status(200).json({
+      success: true,
+      data: { payment: order.payment },
+    });
+  } catch (error) {
+    console.error("Fetch payment status error:", error);
+    res.status(500).json({
+      success: false,
+      error: { code: "SERVER_ERROR", message: "Failed to fetch payment status." },
+    });
+  }
+});
+
+// POST /api/orders/:id/simulate-payment - Dev/test only server-signed simulation (NFR-04)
+ordersRouter.post("/:id/simulate-payment", requireRole("CUSTOMER"), async (req: Request, res: Response): Promise<void> => {
+  if (process.env.NODE_ENV === "production") {
+    res.status(404).json({
+      success: false,
+      error: { code: "NOT_FOUND", message: "Endpoint not available in production." },
+    });
+    return;
+  }
+
+  const { id } = req.params;
+  const customerId = req.user!.id;
+  const { outcome } = req.body ?? {};
+
+  if (outcome !== "SUCCESS" && outcome !== "FAILED") {
+    res.status(400).json({
+      success: false,
+      error: { code: "INVALID_PAYMENT_STATUS", message: "Outcome must be one of: SUCCESS, FAILED" },
+    });
+    return;
+  }
+
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id },
+      include: { payment: true },
+    });
+
+    if (!order) {
+      res.status(404).json({
+        success: false,
+        error: { code: "ORDER_NOT_FOUND", message: "Order not found." },
+      });
+      return;
+    }
+
+    if (order.customer_id !== customerId) {
+      res.status(403).json({
+        success: false,
+        error: { code: "FORBIDDEN", message: "You can only simulate payment for your own orders." },
+      });
+      return;
+    }
+
+    if (!order.payment) {
+      res.status(404).json({
+        success: false,
+        error: { code: "PAYMENT_SESSION_NOT_FOUND", message: "No payment session found for this order" },
+      });
+      return;
+    }
+
+    const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET;
+    if (!webhookSecret) {
+      res.status(500).json({
+        success: false,
+        error: { code: "SERVER_ERROR", message: "Payment webhook secret is not configured." },
+      });
+      return;
+    }
+
+    const result = await processPaymentWebhook(webhookSecret, {
+      eventId: `sim_evt_${randomUUID()}`,
+      orderId: order.id,
+      sessionId: order.payment.session_id,
+      gatewayRef: `sim_gw_${randomUUID().slice(0, 12)}`,
+      amount: order.total_amount,
+      currency: "THB",
+      status: outcome,
+      timestamp: new Date().toISOString(),
+    });
+
+    res.status(result.status).json(result.body);
+  } catch (error) {
+    console.error("Simulate payment error:", error);
+    res.status(500).json({
+      success: false,
+      error: { code: "SERVER_ERROR", message: "Failed to simulate payment." },
+    });
   }
 });
 
@@ -277,6 +608,15 @@ ordersRouter.get("/my-orders", async (req: Request, res: Response): Promise<void
       include: {
         items: {
           include: { product: true },
+        },
+        payment: {
+          select: {
+            id: true,
+            status: true,
+            method: true,
+            session_id: true,
+            gateway_ref: true,
+          },
         },
       },
       orderBy: { created_at: "desc" },

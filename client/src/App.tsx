@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from "react";
 import { parseAndValidateQuantity } from "./utils/orderValidation";
+import { computeOrderSummary } from "./utils/orderSummary";
 import { OperatorProducts } from "./OperatorProducts";
 import { OrderTimeline } from "./OrderTimeline";
+import { OperatorOrderAudit } from "./OperatorOrderAudit";
+import { PaymentModal } from "./PaymentModal";
 
 interface Product {
   id: string;
@@ -19,6 +22,14 @@ interface OrderItem {
   product: Product;
 }
 
+interface PaymentInfo {
+  id: string;
+  status: "PENDING" | "SUCCESS" | "FAILED" | "REFUND_REQUIRED";
+  method: "PROMPTPAY" | "CREDIT_CARD";
+  session_id: string;
+  gateway_ref: string | null;
+}
+
 interface Order {
   id: string;
   customer_id: string;
@@ -27,6 +38,7 @@ interface Order {
   created_at: string;
   customer?: { id: string; email: string };
   items: OrderItem[];
+  payment?: PaymentInfo | null;
 }
 
 interface User {
@@ -35,10 +47,12 @@ interface User {
   role: "CUSTOMER" | "OPERATOR";
 }
 
+type ActiveTab = "catalog" | "cart" | "my-orders" | "operator" | "operator-products";
+
 export function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [token, setToken] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"catalog" | "cart" | "my-orders" | "operator" | "operator-products">("catalog");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("catalog");
   const [products, setProducts] = useState<Product[]>([]);
   const [myOrders, setMyOrders] = useState<Order[]>([]);
   const [operatorOrders, setOperatorOrders] = useState<Order[]>([]);
@@ -49,6 +63,15 @@ export function App() {
   const [showCustomLogin, setShowCustomLogin] = useState<boolean>(false);
   const [customEmail, setCustomEmail] = useState<string>("");
   const [customPassword, setCustomPassword] = useState<string>("");
+  const [pendingCancelOrderId, setPendingCancelOrderId] = useState<string | null>(null);
+  const [payingOrder, setPayingOrder] = useState<Order | null>(null);
+
+  const handleTabSelect = (tab: ActiveTab) => {
+    setActiveTab(tab);
+    setMessage(null);
+    setPendingCancelOrderId(null);
+    setPayingOrder(null);
+  };
 
   // Custom credentials login (AC-01, AC-02)
   const handleCustomLogin = async (e: React.FormEvent) => {
@@ -56,6 +79,8 @@ export function App() {
     if (!customEmail || !customPassword) return;
     setMyOrders([]);
     setOperatorOrders([]);
+    setPendingCancelOrderId(null);
+    setPayingOrder(null);
     setMessage(null);
     setLoading(true);
     try {
@@ -68,7 +93,6 @@ export function App() {
       if (res.ok && data.success) {
         setToken(data.data.token);
         setCurrentUser(data.data.user);
-        setMessage({ text: `Logged in as ${data.data.user.email} (${data.data.user.role})`, type: "success" });
         if (data.data.user.role === "OPERATOR") {
           setActiveTab("operator");
         } else {
@@ -153,7 +177,7 @@ export function App() {
     const validation = parseAndValidateQuantity(rawQty);
     if (!validation.valid) {
       setMessage({
-        text: `❌ Order rejected: ${validation.error}`,
+        text: `Order rejected: ${validation.error}`,
         type: "error",
       });
       return;
@@ -173,13 +197,13 @@ export function App() {
       const data = await res.json();
       if (res.ok && data.success) {
         setMessage({
-          text: `🎉 Order placed successfully! Order ID: ${data.data.order.id}. Stock decremented by ${qty}.`,
+          text: `Order placed successfully! Order ID: ${data.data.order.id}. Stock decremented by ${qty}.`,
           type: "success",
         });
         await loadProducts();
       } else {
         setMessage({
-          text: `❌ Order rejected: ${data.error?.message || "Unknown error"}`,
+          text: `Order rejected: ${data.error?.message || "Unknown error"}`,
           type: "error",
         });
         if (data.error?.code === "PRODUCT_ARCHIVED") await loadProducts();
@@ -196,7 +220,7 @@ export function App() {
     const rawQty = orderQuantity[productId] !== undefined ? orderQuantity[productId] : 1;
     const validation = parseAndValidateQuantity(rawQty);
     if (!validation.valid) {
-      setMessage({ text: `❌ Cannot add to cart: ${validation.error}`, type: "error" });
+      setMessage({ text: `Cannot add to cart: ${validation.error}`, type: "error" });
       return;
     }
     const qty = validation.quantity!;
@@ -208,7 +232,7 @@ export function App() {
 
     if (newQty > product.stock) {
       setMessage({
-        text: `❌ Cannot add ${qty} more. You already have ${currentCartQty} in cart, available stock is ${product.stock}.`,
+        text: `Cannot add ${qty} more. You already have ${currentCartQty} in cart, available stock is ${product.stock}.`,
         type: "error",
       });
       return;
@@ -216,7 +240,7 @@ export function App() {
 
     setCart({ ...cart, [productId]: newQty });
     setMessage({
-      text: `🛒 Added ${qty} × ${product.name} to cart.`,
+      text: `Added ${qty} × ${product.name} to cart.`,
       type: "success",
     });
   };
@@ -232,7 +256,7 @@ export function App() {
 
     if (newQty > product.stock) {
       setMessage({
-        text: `❌ Cannot set to ${newQty}. Available stock for ${product.name} is ${product.stock}.`,
+        text: `Cannot set to ${newQty}. Available stock for ${product.name} is ${product.stock}.`,
         type: "error",
       });
       return;
@@ -260,7 +284,7 @@ export function App() {
     const unavailableItems = Object.keys(cart).filter((id) => !products.some((p) => p.id === id && p.stock > 0));
     if (unavailableItems.length > 0) {
       setMessage({
-        text: "❌ Please remove unavailable or archived items from your cart before checking out.",
+        text: "Please remove unavailable or archived items from your cart before checking out.",
         type: "error",
       });
       return;
@@ -289,7 +313,7 @@ export function App() {
       const data = await res.json();
       if (res.ok && data.success) {
         setMessage({
-          text: `🎉 Order placed successfully! Order ID: ${data.data.order.id}. Total: ฿${data.data.order.total_amount.toLocaleString()}`,
+          text: `Order placed successfully! Order ID: ${data.data.order.id}. Total: ฿${data.data.order.total_amount.toLocaleString()}`,
           type: "success",
         });
         clearCart();
@@ -298,7 +322,7 @@ export function App() {
         setActiveTab("my-orders");
       } else {
         setMessage({
-          text: `❌ Checkout rejected: ${data.error?.message || "Unknown error"}`,
+          text: `Checkout rejected: ${data.error?.message || "Unknown error"}`,
           type: "error",
         });
         if (data.error?.code === "PRODUCT_ARCHIVED" || data.error?.code === "INSUFFICIENT_STOCK") {
@@ -313,7 +337,7 @@ export function App() {
   };
 
   const handleCancelOrder = async (orderId: string) => {
-    if (!token || loading || !window.confirm("Cancel this order?")) return;
+    if (!token || loading) return;
     setMessage(null);
     setLoading(true);
     try {
@@ -333,6 +357,7 @@ export function App() {
       setMessage({ text: "Could not reach the server. Check your order history before retrying.", type: "error" });
       await loadMyOrders();
     } finally {
+      setPendingCancelOrderId(null);
       setLoading(false);
     }
   };
@@ -353,10 +378,10 @@ export function App() {
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setMessage({ text: `✅ Order ${orderId} successfully updated to ${newStatus}`, type: "success" });
+        setMessage({ text: `Order ${orderId} updated to ${newStatus}.`, type: "success" });
         await loadOperatorOrders();
       } else {
-        setMessage({ text: `❌ Status update failed: ${data.error?.message || "Unknown error"}`, type: "error" });
+        setMessage({ text: `Status update failed: ${data.error?.message || "Unknown error"}`, type: "error" });
         if (res.status === 409) await loadOperatorOrders();
       }
     } catch (err: any) {
@@ -366,66 +391,75 @@ export function App() {
     }
   };
 
+  const totalCartItems = Object.values(cart).reduce((a, b) => a + b, 0);
+  const hasUnavailableCartItems = Object.keys(cart).some((id) => !products.some((p) => p.id === id && p.stock > 0));
+  const cartTotal = Object.entries(cart).reduce((sum, [pId, q]) => {
+    const p = products.find((prod) => prod.id === pId);
+    return sum + (p && p.stock > 0 ? p.price * q : 0);
+  }, 0);
+  const operatorSummary = computeOrderSummary(operatorOrders);
+
   return (
     <div className="container">
-      {/* Header with User Info and Quick Switcher */}
+      {/* Header with Brand and Session Bar */}
       <header className="header">
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <h1 className="header-title">🛒 CPE 334 E-Commerce System</h1>
-            <span style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "4px",
-              padding: "2px 8px",
-              borderRadius: "12px",
-              fontSize: "0.75rem",
-              fontWeight: 600,
-              backgroundColor: "#dcfce7",
-              color: "#15803d",
-              border: "1px solid #bbf7d0"
-            }}>
-              <span style={{ width: "6px", height: "6px", borderRadius: "50%", backgroundColor: "#16a34a" }}></span>
-              Cloud Run Live
-            </span>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
+          </span>
+          <div className="brand-text">
+            <h1 className="header-title">TokTickIT</h1>
+            <p className="header-subtitle">Online Electronics Storefront</p>
           </div>
-          <p style={{ fontSize: "0.85rem", color: "#2563eb", fontWeight: 600, marginTop: "2px" }}>
-            🚀 Lab 5: Cloud Deployment &amp; CI/CD Pipeline (Episode 7 / Check C-06)
-          </p>
         </div>
         <div className="auth-bar">
           {currentUser ? (
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span style={{ fontSize: "0.9rem" }}>{currentUser.email}</span>
+            <div className="auth-user">
+              <span className="auth-email">{currentUser.email}</span>
               <span className={`badge ${currentUser.role === "OPERATOR" ? "badge-operator" : "badge-customer"}`}>
                 {currentUser.role}
               </span>
               <button
-                className="btn btn-secondary"
-                style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+                type="button"
+                className="btn btn-secondary btn-xs"
                 onClick={() => {
                   setCurrentUser(null);
                   setToken("");
                   setMyOrders([]);
                   setOperatorOrders([]);
                   setCart({});
+                  setPendingCancelOrderId(null);
+                  setPayingOrder(null);
                   setActiveTab("catalog");
-                  setMessage({ text: "Logged out successfully", type: "success" });
+                  setMessage({ text: "Signed out successfully.", type: "success" });
                 }}
               >
                 Logout
               </button>
             </div>
           ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span>Not logged in</span>
+            <div className="auth-guest">
+              <span className="auth-guest-label">Not logged in</span>
               <button
-                className="btn btn-primary"
+                type="button"
+                className="btn btn-primary btn-sm"
                 onClick={() => setShowCustomLogin(!showCustomLogin)}
                 disabled={loading}
-                style={{ fontSize: "0.8rem", padding: "6px 12px" }}
               >
-                {showCustomLogin ? "Close Login" : "🔑 Login with Password"}
+                {showCustomLogin ? "Close" : "Sign In"}
               </button>
             </div>
           )}
@@ -434,38 +468,29 @@ export function App() {
 
       {/* Custom Login Form */}
       {showCustomLogin && (
-        <div style={{
-          backgroundColor: "#f8fafc",
-          border: "1px solid #cbd5e1",
-          borderRadius: "8px",
-          padding: "16px",
-          marginBottom: "20px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "10px"
-        }}>
-          <h3 style={{ fontSize: "1rem", color: "#1e293b", margin: 0 }}>Enter Account Credentials</h3>
-          <form onSubmit={handleCustomLogin} style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+        <div className="login-panel">
+          <h3 className="login-panel-title">Enter Account Credentials</h3>
+          <form onSubmit={handleCustomLogin} className="login-form">
             <input
               type="email"
+              className="login-input"
               placeholder="Email (e.g. operator@store.com)"
               value={customEmail}
               onChange={(e) => setCustomEmail(e.target.value)}
               required
-              style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", minWidth: "240px" }}
             />
             <input
               type="password"
+              className="login-input"
               placeholder="Password"
               value={customPassword}
               onChange={(e) => setCustomPassword(e.target.value)}
               required
-              style={{ padding: "8px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", minWidth: "200px" }}
             />
-            <button type="submit" className="btn btn-primary" disabled={loading}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={loading}>
               {loading ? "Signing in..." : "Sign In"}
             </button>
-            <button type="button" className="btn btn-secondary" onClick={() => setShowCustomLogin(false)}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowCustomLogin(false)}>
               Cancel
             </button>
           </form>
@@ -476,48 +501,76 @@ export function App() {
       <nav className="nav-tabs">
         {currentUser?.role === "OPERATOR" && (
           <button
+            type="button"
             className={`tab-btn ${activeTab === "operator" ? "active" : ""}`}
-            onClick={() => setActiveTab("operator")}
+            onClick={() => handleTabSelect("operator")}
           >
             Operator Order Management ({operatorOrders.length})
           </button>
         )}
         {currentUser?.role === "OPERATOR" && (
           <button
+            type="button"
             className={`tab-btn ${activeTab === "operator-products" ? "active" : ""}`}
-            onClick={() => setActiveTab("operator-products")}
+            onClick={() => handleTabSelect("operator-products")}
           >
             Product Management
           </button>
         )}
         <button
+          type="button"
           className={`tab-btn ${activeTab === "catalog" ? "active" : ""}`}
-          onClick={() => setActiveTab("catalog")}
+          onClick={() => handleTabSelect("catalog")}
         >
-          Product Catalog & Buy
+          Product Catalog
         </button>
         {currentUser?.role === "CUSTOMER" && (
           <button
+            type="button"
             className={`tab-btn ${activeTab === "cart" ? "active" : ""}`}
-            onClick={() => setActiveTab("cart")}
+            onClick={() => handleTabSelect("cart")}
           >
-            🛒 Cart ({Object.values(cart).reduce((a, b) => a + b, 0)})
+            Cart ({totalCartItems})
           </button>
         )}
         {currentUser?.role === "CUSTOMER" && (
           <button
+            type="button"
             className={`tab-btn ${activeTab === "my-orders" ? "active" : ""}`}
-            onClick={() => setActiveTab("my-orders")}
+            onClick={() => handleTabSelect("my-orders")}
           >
             My Orders ({myOrders.length})
           </button>
         )}
       </nav>
 
-      {/* Global Alert Notification */}
+      {/* Global Dismissible Alert Notification */}
       {message && (
-        <div className={`alert ${message.type === "success" ? "alert-success" : "alert-error"}`}>
-          {message.text}
+        <div
+          role={message.type === "error" ? "alert" : "status"}
+          className={`alert ${message.type === "success" ? "alert-success" : "alert-error"}`}
+        >
+          <span className="alert-text">{message.text}</span>
+          <button
+            type="button"
+            className="alert-dismiss"
+            onClick={() => setMessage(null)}
+            aria-label="Dismiss notification"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <line x1="4" y1="4" x2="12" y2="12" />
+              <line x1="12" y1="4" x2="4" y2="12" />
+            </svg>
+          </button>
         </div>
       )}
 
@@ -528,98 +581,158 @@ export function App() {
       {/* TAB 1: Operator Order Management Board */}
       {activeTab === "operator" && currentUser?.role === "OPERATOR" && (
         <div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
-            <h2 style={{ fontSize: "1.25rem" }}>Operator Order Fulfillment Board</h2>
-            <button className="btn btn-secondary" onClick={loadOperatorOrders} disabled={loading}>
+          <div className="section-header">
+            <h2 className="section-title">Operator Order Fulfillment Board</h2>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={loadOperatorOrders} disabled={loading}>
               Refresh Orders
             </button>
           </div>
+          <div className="summary-grid" aria-label="Order and sales summary">
+            <div className="summary-card">
+              <span className="summary-label">Total Orders</span>
+              <strong className="summary-value">{operatorSummary.totalOrders}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Pending</span>
+              <strong className="summary-value">{operatorSummary.pendingCount}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Confirmed</span>
+              <strong className="summary-value">{operatorSummary.confirmedCount}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Shipped</span>
+              <strong className="summary-value">{operatorSummary.shippedCount}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Cancelled</span>
+              <strong className="summary-value">{operatorSummary.cancelledCount}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Fulfilled Revenue</span>
+              <strong className="summary-value">฿{operatorSummary.fulfilledRevenue.toLocaleString()}</strong>
+            </div>
+          </div>
           {operatorOrders.length === 0 ? (
-            <p style={{ color: "var(--text-muted)" }}>No customer orders found in the system.</p>
+            <div className="empty-state">
+              <p className="empty-state-title">No customer orders found in the system.</p>
+            </div>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>Order ID</th>
-                  <th>Customer Email</th>
-                  <th>Order Items</th>
-                  <th>Total Amount</th>
-                  <th>Current Status</th>
-                  <th>Operator Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {operatorOrders.map((order) => (
-                  <tr key={order.id}>
-                    <td style={{ fontFamily: "monospace", fontSize: "0.8rem" }}>{order.id}</td>
-                    <td>{order.customer?.email || order.customer_id}</td>
-                    <td>
-                      {order.items.map((i) => (
-                        <div key={i.id}>
-                          {i.product?.name || "Product"} × {i.quantity} (฿{i.unit_price.toLocaleString()})
-                        </div>
-                      ))}
-                    </td>
-                    <td style={{ fontWeight: 600 }}>฿{order.total_amount.toLocaleString()}</td>
-                    <td>
-                      <span className={`status-badge status-${order.status}`}>{order.status}</span>
-                    </td>
-                    <td>
-                      {order.status === "PENDING" ? (
-                        <div style={{ display: "flex", gap: "6px" }}>
-                          <button
-                            className="btn btn-success"
-                            style={{ padding: "4px 8px", fontSize: "0.75rem" }}
-                            onClick={() => handleUpdateStatus(order.id, "CONFIRMED")}
-                            disabled={loading}
-                          >
-                            Confirm
-                          </button>
-                          <button
-                            className="btn btn-danger"
-                            style={{ padding: "4px 8px", fontSize: "0.75rem" }}
-                            onClick={() => handleUpdateStatus(order.id, "CANCELLED")}
-                            disabled={loading}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                          No further action ({order.status})
-                        </span>
-                      )}
-                    </td>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Order ID</th>
+                    <th>Customer Email</th>
+                    <th>Order Items</th>
+                    <th>Total Amount</th>
+                    <th>Current Status</th>
+                    <th>Operator Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {operatorOrders.map((order) => (
+                    <tr key={order.id}>
+                      <td>
+                        <code className="order-id" title={order.id}>
+                          {order.id}
+                        </code>
+                      </td>
+                      <td>{order.customer?.email || order.customer_id}</td>
+                      <td>
+                        <div className="order-items-list">
+                          {order.items.map((i) => (
+                            <div key={i.id} className="order-item-line">
+                              {i.product?.name || "Product"} × {i.quantity}{" "}
+                              <span className="order-item-meta">(฿{i.unit_price.toLocaleString()})</span>
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="order-total">฿{order.total_amount.toLocaleString()}</td>
+                      <td>
+                        <span className={`status-badge status-${order.status}`}>{order.status}</span>
+                      </td>
+                      <td>
+                        <div className="order-actions">
+                          {order.status === "PENDING" ? (
+                            <div className="action-group">
+                              <button
+                                type="button"
+                                className="btn btn-success btn-xs"
+                                onClick={() => handleUpdateStatus(order.id, "CONFIRMED")}
+                                disabled={loading}
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-xs"
+                                onClick={() => handleUpdateStatus(order.id, "CANCELLED")}
+                                disabled={loading}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : order.status === "CONFIRMED" ? (
+                            <div className="action-group">
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-xs"
+                                onClick={() => handleUpdateStatus(order.id, "SHIPPED")}
+                                disabled={loading}
+                              >
+                                Ship
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-xs"
+                                onClick={() => handleUpdateStatus(order.id, "CANCELLED")}
+                                disabled={loading}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="muted-note">No further action ({order.status})</span>
+                          )}
+                          <OperatorOrderAudit key={`${token}-${order.id}`} orderId={order.id} token={token} status={order.status} />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}
 
-      {/* TAB 2: Product Catalog & Buy */}
+      {/* TAB 2: Product Catalog */}
       {activeTab === "catalog" && (
         <div>
-          <h2 style={{ marginBottom: "16px", fontSize: "1.25rem" }}>Available Products</h2>
+          <h2 className="section-title section-title-spaced">Available Products</h2>
           <div className="grid-products">
-            {products.map((product) => {
-              const qty = orderQuantity[product.id] || 1;
-              return (
-                <div key={product.id} className="card">
-                  <h3 className="card-title">{product.name}</h3>
-                  <p className="card-desc">{product.description || "No description provided."}</p>
-                  <div>
-                    <span className={`stock-tag ${product.stock > 0 ? "stock-in" : "stock-out"}`}>
-                      {product.stock > 0 ? `In Stock: ${product.stock}` : "Out of Stock"}
-                    </span>
-                  </div>
-                  <div className="card-footer">
-                    <div className="price">฿{product.price.toLocaleString()}</div>
-                    <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+            {products.map((product) => (
+              <div key={product.id} className="card">
+                <h3 className="card-title">{product.name}</h3>
+                <p className="card-desc">{product.description || "No description provided."}</p>
+                <div>
+                  <span className={`stock-tag ${product.stock > 0 ? "stock-in" : "stock-out"}`}>
+                    {product.stock > 0 ? `In Stock: ${product.stock}` : "Out of Stock"}
+                  </span>
+                </div>
+                <div className="card-footer">
+                  <div className="price">฿{product.price.toLocaleString()}</div>
+                  {currentUser?.role === "OPERATOR" ? (
+                    <span className="catalog-operator-note">Operator view</span>
+                  ) : (
+                    <div className="card-controls">
                       <input
                         type="number"
                         min="1"
+                        className="qty-input"
+                        aria-label={`Quantity for ${product.name}`}
                         value={orderQuantity[product.id] !== undefined ? orderQuantity[product.id] : 1}
                         onChange={(e) => {
                           const val = e.target.value;
@@ -628,36 +741,30 @@ export function App() {
                             [product.id]: val === "" ? ("" as any) : parseInt(val, 10),
                           });
                         }}
-                        style={{
-                          width: "50px",
-                          padding: "6px 8px",
-                          borderRadius: "4px",
-                          border: "1px solid var(--border)",
-                        }}
                       />
                       {currentUser?.role === "CUSTOMER" && (
                         <button
-                          className="btn btn-secondary"
+                          type="button"
+                          className="btn btn-secondary btn-sm"
                           onClick={() => addToCart(product.id)}
                           disabled={loading || product.stock <= 0}
-                          style={{ padding: "6px 10px", fontSize: "0.8rem" }}
                         >
                           + Cart
                         </button>
                       )}
                       <button
-                        className="btn btn-primary"
+                        type="button"
+                        className="btn btn-primary btn-sm"
                         onClick={() => handlePlaceOrder(product.id)}
                         disabled={loading || product.stock <= 0}
-                        style={{ padding: "6px 10px", fontSize: "0.8rem" }}
                       >
                         Buy Now
                       </button>
                     </div>
-                  </div>
+                  )}
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -665,23 +772,23 @@ export function App() {
       {/* TAB: Shopping Cart (F-06 Multi-item Checkout) */}
       {activeTab === "cart" && currentUser?.role === "CUSTOMER" && (
         <div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
-            <h2 style={{ fontSize: "1.25rem", margin: 0 }}>Shopping Cart ({Object.values(cart).reduce((a, b) => a + b, 0)} items)</h2>
+          <div className="section-header">
+            <h2 className="section-title">Shopping Cart ({totalCartItems} items)</h2>
             {Object.keys(cart).length > 0 && (
-              <button className="btn btn-secondary" onClick={clearCart} style={{ fontSize: "0.8rem", padding: "4px 8px" }}>
+              <button type="button" className="btn btn-secondary btn-xs" onClick={clearCart}>
                 Clear Cart
               </button>
             )}
           </div>
           {Object.keys(cart).length === 0 ? (
-            <div style={{ textAlign: "center", padding: "40px", color: "var(--text-muted)", backgroundColor: "#fff", borderRadius: "8px", border: "1px solid var(--border)" }}>
-              <p style={{ fontSize: "1.1rem", marginBottom: "12px" }}>🛒 Your cart is empty.</p>
-              <button className="btn btn-primary" onClick={() => setActiveTab("catalog")}>
+            <div className="empty-state">
+              <p className="empty-state-title">Your cart is empty.</p>
+              <button type="button" className="btn btn-primary" onClick={() => handleTabSelect("catalog")}>
                 Browse Products
               </button>
             </div>
           ) : (
-            <div style={{ backgroundColor: "#fff", borderRadius: "8px", border: "1px solid var(--border)", overflow: "hidden" }}>
+            <div className="cart-panel">
               <table>
                 <thead>
                   <tr>
@@ -700,29 +807,33 @@ export function App() {
                     const price = product?.price || 0;
                     const subtotal = price * quantity;
                     return (
-                      <tr key={productId} style={!isAvailable ? { backgroundColor: "#fef2f2" } : undefined}>
+                      <tr key={productId} className={!isAvailable ? "cart-row-unavailable" : undefined}>
                         <td>
-                          <div style={{ fontWeight: 600 }}>{name}</div>
+                          <div className="cart-item-name">{name}</div>
                           {!isAvailable && (
-                            <span style={{ fontSize: "0.75rem", color: "var(--danger)", fontWeight: 600 }}>
-                              ⚠️ Unavailable / Archived — Please remove
-                            </span>
+                            <span className="cart-warning">Unavailable / Archived — Please remove</span>
                           )}
                         </td>
-                        <td>{isAvailable ? `฿${price.toLocaleString()}` : <span style={{ color: "var(--danger)", fontWeight: 600 }}>Unavailable</span>}</td>
                         <td>
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          {isAvailable ? (
+                            `฿${price.toLocaleString()}`
+                          ) : (
+                            <span className="cart-warning">Unavailable</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="cart-qty-control">
                             <button
-                              className="btn btn-secondary"
-                              style={{ padding: "2px 8px", fontSize: "0.8rem" }}
+                              type="button"
+                              className="btn btn-secondary btn-xs"
                               onClick={() => updateCartQuantity(productId, quantity - 1)}
                             >
                               -
                             </button>
-                            <span style={{ minWidth: "24px", textAlign: "center", fontWeight: 600 }}>{quantity}</span>
+                            <span className="cart-qty-value">{quantity}</span>
                             <button
-                              className="btn btn-secondary"
-                              style={{ padding: "2px 8px", fontSize: "0.8rem" }}
+                              type="button"
+                              className="btn btn-secondary btn-xs"
                               onClick={() => updateCartQuantity(productId, quantity + 1)}
                               disabled={!isAvailable || quantity >= product.stock}
                             >
@@ -730,11 +841,11 @@ export function App() {
                             </button>
                           </div>
                         </td>
-                        <td style={{ fontWeight: 600 }}>{isAvailable ? `฿${subtotal.toLocaleString()}` : "-"}</td>
+                        <td className="order-total">{isAvailable ? `฿${subtotal.toLocaleString()}` : "-"}</td>
                         <td>
                           <button
-                            className="btn btn-danger"
-                            style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+                            type="button"
+                            className="btn btn-danger btn-xs"
                             onClick={() => removeFromCart(productId)}
                           >
                             Remove
@@ -745,27 +856,20 @@ export function App() {
                   })}
                 </tbody>
               </table>
-              <div style={{ padding: "16px", borderTop: "1px solid var(--border)", display: "flex", justifyContent: "space-between", alignItems: "center", backgroundColor: "#f8fafc" }}>
+              <div className="cart-summary">
                 <div>
-                  <span style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>Total Amount: </span>
-                  <span style={{ fontSize: "1.4rem", fontWeight: 700, color: "#1e293b", marginLeft: "8px" }}>
-                    ฿{Object.entries(cart).reduce((sum, [pId, q]) => {
-                      const p = products.find((prod) => prod.id === pId);
-                      return sum + (p && p.stock > 0 ? p.price * q : 0);
-                    }, 0).toLocaleString()}
-                  </span>
+                  <span className="cart-total-label">Total Amount:</span>
+                  <span className="cart-total-value">฿{cartTotal.toLocaleString()}</span>
                 </div>
-                <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
-                  {Object.keys(cart).some((id) => !products.some((p) => p.id === id && p.stock > 0)) && (
-                    <span style={{ color: "var(--danger)", fontSize: "0.85rem", fontWeight: 600 }}>
-                      ⚠️ Remove unavailable items before checkout
-                    </span>
+                <div className="cart-checkout-group">
+                  {hasUnavailableCartItems && (
+                    <span className="cart-warning">Remove unavailable items before checkout</span>
                   )}
                   <button
-                    className="btn btn-primary"
-                    style={{ padding: "10px 20px", fontSize: "1rem", fontWeight: 600 }}
+                    type="button"
+                    className="btn btn-primary btn-lg"
                     onClick={handleCheckoutCart}
-                    disabled={loading || Object.keys(cart).some((id) => !products.some((p) => p.id === id && p.stock > 0))}
+                    disabled={loading || hasUnavailableCartItems}
                   >
                     {loading ? "Processing Order..." : "Place Order (Checkout)"}
                   </button>
@@ -779,52 +883,119 @@ export function App() {
       {/* TAB 3: Customer My Orders */}
       {activeTab === "my-orders" && currentUser?.role === "CUSTOMER" && (
         <div>
-          <h2 style={{ marginBottom: "16px", fontSize: "1.25rem" }}>My Order History</h2>
+          <h2 className="section-title section-title-spaced">My Order History</h2>
           {myOrders.length === 0 ? (
-            <p style={{ color: "var(--text-muted)" }}>No past orders found.</p>
+            <div className="empty-state">
+              <p className="empty-state-title">No past orders found.</p>
+            </div>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>Order ID</th>
-                  <th>Date</th>
-                  <th>Items</th>
-                  <th>Total Amount</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {myOrders.map((order) => (
-                  <tr key={order.id}>
-                    <td style={{ fontFamily: "monospace", fontSize: "0.8rem" }}>{order.id}</td>
-                    <td>{new Date(order.created_at).toLocaleString()}</td>
-                    <td>
-                      {order.items.map((i) => (
-                        <div key={i.id}>
-                          {i.product?.name || "Product"} × {i.quantity} (฿{i.unit_price.toLocaleString()})
-                        </div>
-                      ))}
-                    </td>
-                    <td style={{ fontWeight: 600 }}>฿{order.total_amount.toLocaleString()}</td>
-                    <td>
-                      <span className={`status-badge status-${order.status}`}>{order.status}</span>
-                    </td>
-                    <td>
-                      {order.status === "PENDING" && (
-                        <button className="btn btn-danger" type="button" disabled={loading}
-                          onClick={() => handleCancelOrder(order.id)}>
-                          Cancel Order
-                        </button>
-                      )}
-                      <OrderTimeline key={token} orderId={order.id} token={token} />
-                    </td>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Order ID</th>
+                    <th>Date</th>
+                    <th>Items</th>
+                    <th>Total Amount</th>
+                    <th>Status</th>
+                    <th>Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {myOrders.map((order) => (
+                    <tr key={order.id}>
+                      <td>
+                        <code className="order-id" title={order.id}>
+                          {order.id}
+                        </code>
+                      </td>
+                      <td className="order-date">{new Date(order.created_at).toLocaleString()}</td>
+                      <td>
+                        <div className="order-items-list">
+                          {order.items.map((i) => (
+                            <div key={i.id} className="order-item-line">
+                              {i.product?.name || "Product"} × {i.quantity}{" "}
+                              <span className="order-item-meta">(฿{i.unit_price.toLocaleString()})</span>
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="order-total">฿{order.total_amount.toLocaleString()}</td>
+                      <td>
+                        {order.status === "CANCELLED" && order.payment?.status === "REFUND_REQUIRED" ? (
+                          <span className="status-badge status-REFUND">CANCELLED (Refund Flagged)</span>
+                        ) : (
+                          <span className={`status-badge status-${order.status}`}>{order.status}</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="order-actions">
+                          {order.status === "PENDING" && (
+                            pendingCancelOrderId === order.id ? (
+                              <div className="confirm-inline" role="group" aria-label="Confirm order cancellation">
+                                <span className="confirm-inline-text">Cancel this order?</span>
+                                <div className="confirm-inline-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-xs"
+                                    disabled={loading}
+                                    onClick={() => handleCancelOrder(order.id)}
+                                  >
+                                    Confirm Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-xs"
+                                    disabled={loading}
+                                    onClick={() => setPendingCancelOrderId(null)}
+                                  >
+                                    Keep Order
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="action-group">
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={loading}
+                                  onClick={() => setPayingOrder(order)}
+                                >
+                                  Pay
+                                </button>
+                                <button
+                                  className="btn btn-danger btn-sm"
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() => setPendingCancelOrderId(order.id)}
+                                >
+                                  Cancel Order
+                                </button>
+                              </div>
+                            )
+                          )}
+                          <OrderTimeline key={`${token}-${order.id}-${order.status}`} orderId={order.id} token={token} />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
+      )}
+
+      {payingOrder && token && (
+        <PaymentModal
+          order={payingOrder}
+          token={token}
+          onClose={() => setPayingOrder(null)}
+          onSettled={() => {
+            void loadMyOrders();
+            void loadProducts();
+          }}
+        />
       )}
     </div>
   );

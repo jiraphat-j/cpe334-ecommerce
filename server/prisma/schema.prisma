@@ -20,14 +20,26 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REFUND_REQUIRED
+}
+
+enum PaymentMethod {
+  PROMPTPAY
+  CREDIT_CARD
+}
+
 model User {
-  id            String   @id @default(cuid())
-  email         String   @unique
-  password_hash String
-  role          Role     @default(CUSTOMER)
-  created_at    DateTime @default(now())
-  updated_at    DateTime @updatedAt
-  orders        Order[]
+  id                  String             @id @default(cuid())
+  email               String             @unique
+  password_hash       String
+  role                Role               @default(CUSTOMER)
+  created_at          DateTime           @default(now())
+  updated_at          DateTime           @updatedAt
+  orders              Order[]
   order_status_events OrderStatusEvent[]
 
   @@map("users")
@@ -48,17 +60,48 @@ model Product {
 }
 
 model Order {
-  id           String      @id @default(cuid())
-  customer_id  String
-  status       OrderStatus @default(PENDING)
-  total_amount Float
-  created_at   DateTime    @default(now())
-  updated_at   DateTime    @updatedAt
-  customer     User        @relation(fields: [customer_id], references: [id], onDelete: Cascade)
-  items        OrderItem[]
-  timeline     OrderStatusEvent[]
+  id             String              @id @default(cuid())
+  customer_id    String
+  status         OrderStatus         @default(PENDING)
+  total_amount   Float
+  stock_restored Boolean             @default(false)
+  created_at     DateTime            @default(now())
+  updated_at     DateTime            @updatedAt
+  customer       User                @relation(fields: [customer_id], references: [id], onDelete: Cascade)
+  items          OrderItem[]
+  timeline       OrderStatusEvent[]
+  payment        PaymentTransaction?
 
   @@map("orders")
+}
+
+model PaymentTransaction {
+  id          String        @id @default(cuid())
+  order_id    String        @unique
+  session_id  String        @unique
+  amount      Float
+  currency    String        @default("THB")
+  status      PaymentStatus @default(PENDING)
+  method      PaymentMethod @default(PROMPTPAY)
+  gateway_ref String?
+  created_at  DateTime      @default(now())
+  updated_at  DateTime      @updatedAt
+  order       Order         @relation(fields: [order_id], references: [id], onDelete: Cascade)
+
+  @@map("payment_transactions")
+}
+
+model PaymentWebhookEvent {
+  id          String   @id @default(cuid())
+  event_id    String   @unique
+  order_id    String
+  session_id  String
+  status      String
+  gateway_ref String?
+  created_at  DateTime @default(now())
+
+  @@index([order_id])
+  @@map("payment_webhook_events")
 }
 
 model OrderStatusEvent {

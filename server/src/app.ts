@@ -7,6 +7,7 @@ import { authRouter } from "./routes/auth.js";
 import { operatorRouter } from "./routes/operator.js";
 import { productsRouter } from "./routes/products.js";
 import { ordersRouter } from "./routes/orders.js";
+import { webhooksRouter } from "./routes/webhooks.js";
 
 export const app = express();
 
@@ -33,6 +34,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/operator", operatorRouter);
 app.use("/api/products", productsRouter);
 app.use("/api/orders", ordersRouter);
+app.use("/api/webhooks", webhooksRouter);
 
 // Static Frontend Serving for Unified Production Container
 const clientDistPath = path.resolve(process.cwd(), "../client/dist");
