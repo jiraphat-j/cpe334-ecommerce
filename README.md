@@ -74,7 +74,7 @@ flowchart TD
 | `POST` | `/api/auth/register` | Public | Register new `CUSTOMER` account |
 | `POST` | `/api/auth/login` | Public | Authenticate user and receive JWT |
 | `GET` | `/api/auth/me` | Authenticated | Retrieve current authenticated user profile |
-| `POST` | `/api/auth/logout` | Authenticated | Acknowledge client session logout |
+| `POST` | `/api/auth/logout` | Public (stateless) | Acknowledge client session logout |
 | `GET` | `/api/products` | Public | List active (`archived_at IS NULL`) products and stock |
 | `POST` | `/api/orders` | `CUSTOMER` | Single-item or multi-item atomic checkout (`<= 5` units/SKU) |
 | `GET` | `/api/orders/my-orders` | Authenticated | List caller's own orders with line items and payment summary |
