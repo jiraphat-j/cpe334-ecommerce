@@ -54,6 +54,20 @@ class SmokeTests(unittest.TestCase):
                 smoke.check('https://demo.test')
             self.assertEqual(req.call_args.args[1], '/api/auth/logout')
 
+    @patch.dict('os.environ', {'SMOKE_EMAIL': 'smoke@example.test', 'SMOKE_PASSWORD': 'test-only'}, clear=True)
+    def test_login_smoke_accepts_wrapped_data_token_envelope(self):
+        def wrapped_login(base, path, data=None, token=None):
+            if path == '/api/auth/login':
+                return b'{"success":true,"data":{"token":"wrapped-session"}}'
+            return self.response(base, path, data, token)
+
+        with patch.object(smoke, 'request', side_effect=wrapped_login) as req:
+            smoke.check('https://demo.test')
+            me_call = next(c for c in req.call_args_list if c.args[1] == '/api/auth/me')
+            logout_call = next(c for c in req.call_args_list if c.args[1] == '/api/auth/logout')
+            self.assertEqual(me_call.kwargs['token'], 'wrapped-session')
+            self.assertEqual(logout_call.kwargs['token'], 'wrapped-session')
+
 
 if __name__ == '__main__':
     unittest.main()
