@@ -3,8 +3,10 @@ import appSource from "./App.tsx?raw";
 import indexCss from "./index.css?raw";
 import operatorProductsSource from "./OperatorProducts.tsx?raw";
 import orderTimelineSource from "./OrderTimeline.tsx?raw";
+import operatorOrderAuditSource from "./OperatorOrderAudit.tsx?raw";
 import indexHtml from "../index.html?raw";
 import { parseAndValidateQuantity } from "./utils/orderValidation";
+import { computeOrderSummary } from "./utils/orderSummary";
 import {
   getInitialAuthState,
   shouldAutoLoginPrivilegedOnLoad,
@@ -127,5 +129,49 @@ describe("Issue #56: Final Delivery UI Polish & CSS Regressions", () => {
     expect(appSource).not.toContain("style={{");
     expect(operatorProductsSource).not.toContain("style={{");
     expect(orderTimelineSource).not.toContain("style={{");
+  });
+});
+
+describe("Issue #57: F-08 Operator Audit, Ship Action, and Order Summary", () => {
+  it("TEST-F08-06-UI-01: computeOrderSummary aggregates counts by status and revenue from CONFIRMED + SHIPPED only", () => {
+    const summary = computeOrderSummary([
+      { status: "PENDING", total_amount: 500 },
+      { status: "CONFIRMED", total_amount: 1500 },
+      { status: "SHIPPED", total_amount: 800 },
+      { status: "CANCELLED", total_amount: 300 },
+    ]);
+
+    expect(summary).toEqual({
+      totalOrders: 4,
+      pendingCount: 1,
+      confirmedCount: 1,
+      shippedCount: 1,
+      cancelledCount: 1,
+      fulfilledRevenue: 2300,
+    });
+  });
+
+  it("TEST-F08-06-UI-02: Operator Fulfillment Board supports Ship action, Audit panel, and Order Summary", () => {
+    expect(appSource).toContain("OperatorOrderAudit");
+    expect(appSource).toContain("computeOrderSummary");
+    expect(appSource).toContain('"SHIPPED"');
+    expect(appSource).toContain("Ship");
+    expect(appSource).toContain("Fulfilled Revenue");
+  });
+
+  it("TEST-F08-06-UI-03: OperatorOrderAudit fetches protected audit endpoint and handles deleted actors", () => {
+    expect(operatorOrderAuditSource).toContain("/api/operator/orders/");
+    expect(operatorOrderAuditSource).toContain("/audit");
+    expect(operatorOrderAuditSource).toContain("View audit");
+    expect(operatorOrderAuditSource).toContain("Actor unavailable");
+  });
+
+  it("TEST-F08-06-UI-04: OperatorOrderAudit and summary styles have zero inline style={{, zero emojis, and clean CSS classes", () => {
+    expect(operatorOrderAuditSource).not.toContain("style={{");
+    for (const emoji of ["🛒", "🚀", "🔑", "🎉", "❌", "✅", "⚠️"]) {
+      expect(operatorOrderAuditSource).not.toContain(emoji);
+    }
+    expect(indexCss).toContain(".summary-grid");
+    expect(indexCss).toContain(".summary-card");
   });
 });

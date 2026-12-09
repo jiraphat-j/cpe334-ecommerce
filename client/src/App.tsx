@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { parseAndValidateQuantity } from "./utils/orderValidation";
+import { computeOrderSummary } from "./utils/orderSummary";
 import { OperatorProducts } from "./OperatorProducts";
 import { OrderTimeline } from "./OrderTimeline";
+import { OperatorOrderAudit } from "./OperatorOrderAudit";
 
 interface Product {
   id: string;
@@ -382,6 +384,7 @@ export function App() {
     const p = products.find((prod) => prod.id === pId);
     return sum + (p && p.stock > 0 ? p.price * q : 0);
   }, 0);
+  const operatorSummary = computeOrderSummary(operatorOrders);
 
   return (
     <div className="container">
@@ -570,6 +573,32 @@ export function App() {
               Refresh Orders
             </button>
           </div>
+          <div className="summary-grid" aria-label="Order and sales summary">
+            <div className="summary-card">
+              <span className="summary-label">Total Orders</span>
+              <strong className="summary-value">{operatorSummary.totalOrders}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Pending</span>
+              <strong className="summary-value">{operatorSummary.pendingCount}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Confirmed</span>
+              <strong className="summary-value">{operatorSummary.confirmedCount}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Shipped</span>
+              <strong className="summary-value">{operatorSummary.shippedCount}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Cancelled</span>
+              <strong className="summary-value">{operatorSummary.cancelledCount}</strong>
+            </div>
+            <div className="summary-card">
+              <span className="summary-label">Fulfilled Revenue</span>
+              <strong className="summary-value">฿{operatorSummary.fulfilledRevenue.toLocaleString()}</strong>
+            </div>
+          </div>
           {operatorOrders.length === 0 ? (
             <div className="empty-state">
               <p className="empty-state-title">No customer orders found in the system.</p>
@@ -611,28 +640,50 @@ export function App() {
                         <span className={`status-badge status-${order.status}`}>{order.status}</span>
                       </td>
                       <td>
-                        {order.status === "PENDING" ? (
-                          <div className="action-group">
-                            <button
-                              type="button"
-                              className="btn btn-success btn-xs"
-                              onClick={() => handleUpdateStatus(order.id, "CONFIRMED")}
-                              disabled={loading}
-                            >
-                              Confirm
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-xs"
-                              onClick={() => handleUpdateStatus(order.id, "CANCELLED")}
-                              disabled={loading}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="muted-note">No further action ({order.status})</span>
-                        )}
+                        <div className="order-actions">
+                          {order.status === "PENDING" ? (
+                            <div className="action-group">
+                              <button
+                                type="button"
+                                className="btn btn-success btn-xs"
+                                onClick={() => handleUpdateStatus(order.id, "CONFIRMED")}
+                                disabled={loading}
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-xs"
+                                onClick={() => handleUpdateStatus(order.id, "CANCELLED")}
+                                disabled={loading}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : order.status === "CONFIRMED" ? (
+                            <div className="action-group">
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-xs"
+                                onClick={() => handleUpdateStatus(order.id, "SHIPPED")}
+                                disabled={loading}
+                              >
+                                Ship
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-xs"
+                                onClick={() => handleUpdateStatus(order.id, "CANCELLED")}
+                                disabled={loading}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="muted-note">No further action ({order.status})</span>
+                          )}
+                          <OperatorOrderAudit key={`${token}-${order.id}`} orderId={order.id} token={token} status={order.status} />
+                        </div>
                       </td>
                     </tr>
                   ))}

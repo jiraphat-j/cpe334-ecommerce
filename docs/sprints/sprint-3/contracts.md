@@ -39,24 +39,35 @@ order. Legacy orders return an empty array and show No status history yet.
 | AC-F08-03 / TEST-F08-03 | API/UI: the owner retrieves persisted history after reload; a different Customer receives 403 and anonymous callers receive 401. The response exposes no actor ID. |
 | AC-F08-04 / TEST-F08-04 | API/UI: a legacy order with no persisted events remains readable and has an empty timeline. |
 
-### Remaining Final Delivery workflow
+### Remaining Final Delivery workflow (Issue #57)
 
-The Operator audit view will show the full transition history for a selected
-order, ordered oldest first, with the recorded actor and time. Additional
-valid status changes will use the same atomic event mechanism. The audit
-read endpoint will be under `GET /api/operator/orders/:id/audit`, returning
-event fields including actor ID, with 401/403/404 for no session, wrong role,
-or unknown order. Deleted actors are shown as unavailable.
+- **All-Transition Atomic Event Logging (`PATCH /api/operator/orders/:id/status` & `POST /api/orders/:id/cancel`):**
+  - `PATCH /api/operator/orders/:id/status` enforces explicit forward-only `BR-05` transitions:
+    - `PENDING` $\rightarrow$ `CONFIRMED` | `CANCELLED`
+    - `CONFIRMED` $\rightarrow$ `SHIPPED` | `CANCELLED`
+    - `SHIPPED` $\rightarrow$ rejects transitions to other statuses with HTTP `400 INVALID_TRANSITION` (0 events created).
+    - `CANCELLED` $\rightarrow$ rejects all transitions with HTTP `400 INVALID_TRANSITION` (0 events created).
+    - Non-cancelled no-op (`status === order.status`) returns HTTP `200` with **zero** new `OrderStatusEvent` rows.
+  - Every valid state change executes conditionally (`where: { id, status: order.status }`) and atomically creates one `OrderStatusEvent` (`from_status`, `to_status`, `actor_id: req.user.id`). Lost concurrent updates return `409 INVALID_TRANSITION` with zero events.
+  - Customer cancellation (`POST /api/orders/:id/cancel`) atomically creates one `OrderStatusEvent` (`PENDING` $\rightarrow$ `CANCELLED`, `actor_id: customerId`) inside the same `prisma.$transaction` as stock restoration; rollbacks (`409 STOCK_LIMIT` or `409 INVALID_TRANSITION`) write zero events.
+- **Protected Operator Audit Endpoint (`GET /api/operator/orders/:id/audit`):**
+  - Requires authentication (`401 UNAUTHORIZED`) and `OPERATOR` role (`403 FORBIDDEN` for `CUSTOMER`). Unknown orders return `404 ORDER_NOT_FOUND`.
+  - Returns `200 { success: true, data: { orderId, audit } }` where `audit` lists events ordered oldest-first (`created_at ASC, id ASC`), each including `{ id, from_status, to_status, created_at, actor_id, actor }` with `actor: { id, email, role } | null`.
+  - If the actor account was deleted (`actor_id: null` via `ON DELETE SET NULL`), the event remains readable with `actor_id: null, actor: null` and renders as `"Actor unavailable"` in the UI.
+  - Customer `GET /api/orders/:id` continues to strip `actor_id` and `actor` (`AC-F08-03`).
+- **Operator UI Fulfillment Board, Audit Panel & Order Summary:**
+  - `Operator Order Fulfillment Board` provides `Confirm` and `Cancel` for `PENDING` orders, and `Ship` (`SHIPPED`) and `Cancel` (`CANCELLED`) for `CONFIRMED` orders.
+  - Each order row provides an expandable `View audit` panel (`OperatorOrderAudit`) calling `GET /api/operator/orders/:id/audit`.
+  - Above the order table, an **Order & Sales Summary** bar displays counts by status (`Total Orders`, `Pending`, `Confirmed`, `Shipped`, `Cancelled`) and fulfilled revenue in THB (sum of `total_amount` across `CONFIRMED` and `SHIPPED` orders).
 
-AC-F08-05 / TEST-F08-05 verifies that other supported status transitions
-record one event each and rejected/no-op transitions record none.
-AC-F08-06 / TEST-F08-06 verifies the Operator audit view, actor visibility
-on the protected endpoint and 403 for Customers. Both are planned for
-@jiraphat-j by 13 December and depend on the reviewed event model.
+| AC / STS | Layer and expectation |
+| --- | --- |
+| AC-F08-05 / TEST-F08-05 | API/DB: Operator `PENDING → CONFIRMED → SHIPPED`, `PENDING → CANCELLED`, `CONFIRMED → CANCELLED`, and Customer `POST /api/orders/:id/cancel` each atomically write one `OrderStatusEvent` with `actor_id`; backward/invalid transitions return `400 INVALID_TRANSITION` and no-ops (`SHIPPED → SHIPPED`) return `200` with zero new events; rollback (`STOCK_LIMIT`) writes zero events. |
+| AC-F08-06 / TEST-F08-06 | API/UI: `GET /api/operator/orders/:id/audit` returns `200` oldest-first history with actor identity for Operators, handles deleted actors (`actor_id: null, actor: null` / `"Actor unavailable"`), rejects Customers with `403`, unauthenticated callers with `401`, and unknown orders with `404`; Operator UI shows `Ship`, expandable audit panel, and Order & Sales Summary. |
 
-Definition of Done for this checkpoint: contract committed before code,
-RED/GREEN and regression results tied to commits, PostgreSQL and browser
-verification, teammate-reviewed staging PR, and deployment evidence in #47.
+Definition of Done for Issue #57 (completing #45): contract committed before code,
+RED/GREEN and regression results tied to commits, live PostgreSQL and frontend build
+verification, teammate-reviewed PR into `staging-sprint-3`, and Final Delivery evidence in #60.
 
 ## F-09 · Simulated payment gateway and callback behavior
 
