@@ -269,6 +269,21 @@ describe("F-09 Simulated Payment Gateway & Callback on PostgreSQL", () => {
     expect(lateSuccess.body.error.code).toBe("ORDER_ALREADY_CANCELLED");
     expect((await stocks())[0]).toBe(20);
 
+    // Deterministic replay of prior 409 eventId acknowledges with 200 duplicate: true and 0 mutations
+    const replayOpLate = await request(app).post("/api/webhooks/payment").set("X-Webhook-Secret", secret).send({
+      eventId: `evt-op-cancel-late-${fixture}`,
+      orderId: opCancelOrder.id,
+      sessionId: opPay.body.data.sessionId,
+      gatewayRef: "gw-op-late",
+      amount: opCancelOrder.total_amount,
+      currency: "THB",
+      status: "SUCCESS",
+      timestamp: new Date().toISOString(),
+    });
+    expect(replayOpLate.status).toBe(200);
+    expect(replayOpLate.body.duplicate).toBe(true);
+    expect((await stocks())[0]).toBe(20);
+
     // Subsequent FAILED with new eventId preserves REFUND_REQUIRED and does not restock again
     const preserveRefund = await request(app).post("/api/webhooks/payment").set("X-Webhook-Secret", secret).send({
       eventId: `evt-preserve-refund-${fixture}`,

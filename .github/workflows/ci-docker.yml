@@ -126,6 +126,7 @@ jobs:
         working-directory: ./server
         env:
           DATABASE_URL: postgresql://toktickit:toktickit@localhost:5432/toktickit?schema=public
+          PAYMENT_WEBHOOK_SECRET: ci-test-webhook-secret-f09
         run: |
           if [ ! -f package.json ]; then
             echo "No server/package.json found yet, skipping backend tests for docs-only phase..."
