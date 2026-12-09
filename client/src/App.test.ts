@@ -4,6 +4,7 @@ import indexCss from "./index.css?raw";
 import operatorProductsSource from "./OperatorProducts.tsx?raw";
 import orderTimelineSource from "./OrderTimeline.tsx?raw";
 import operatorOrderAuditSource from "./OperatorOrderAudit.tsx?raw";
+import paymentModalSource from "./PaymentModal.tsx?raw";
 import indexHtml from "../index.html?raw";
 import { parseAndValidateQuantity } from "./utils/orderValidation";
 import { computeOrderSummary } from "./utils/orderSummary";
@@ -173,5 +174,48 @@ describe("Issue #57: F-08 Operator Audit, Ship Action, and Order Summary", () =>
     }
     expect(indexCss).toContain(".summary-grid");
     expect(indexCss).toContain(".summary-card");
+  });
+});
+
+describe("Issue #58: F-09 Simulated Payment Modal & Zero-Secret Guardrails", () => {
+  it("TEST-F09-10-UI-01: App.tsx integrates PaymentModal, shows Pay button for PENDING orders, and handles Refund Flagged", () => {
+    expect(appSource).toContain("PaymentModal");
+    expect(appSource).toContain("Pay");
+    expect(appSource).toContain("CANCELLED (Refund Flagged)");
+  });
+
+  it("TEST-F09-10-UI-02: PaymentModal supports PROMPTPAY, CREDIT_CARD, dev simulator gated by DEV, and all outcome states", () => {
+    expect(paymentModalSource).toContain("PROMPTPAY");
+    expect(paymentModalSource).toContain("CREDIT_CARD");
+    expect(paymentModalSource).toContain("/pay");
+    expect(paymentModalSource).toContain("/payment");
+    expect(paymentModalSource).toContain("import.meta.env.DEV");
+    expect(paymentModalSource).toContain("/simulate-payment");
+    expect(paymentModalSource).toContain("Simulate Gateway Success");
+    expect(paymentModalSource).toContain("Simulate Gateway Failure");
+    expect(paymentModalSource).toContain("Payment Successful! Your order has been confirmed.");
+    expect(paymentModalSource).toContain("Payment authorization failed. Your order has been cancelled and items returned to stock.");
+    expect(paymentModalSource).toContain("Payment authorization failed, but your order has been confirmed by our team.");
+    expect(paymentModalSource).toContain("Payment authorization failed, but your order has already shipped.");
+    expect(paymentModalSource).toContain("Order was cancelled prior to payment completion. Your payment has been received and flagged for refund.");
+    expect(paymentModalSource).toContain("Payment session timed out.");
+  });
+
+  it("TEST-F09-10-UI-03 (NFR-04): Zero webhook secrets in client App.tsx and PaymentModal.tsx", () => {
+    expect(appSource).not.toContain("PAYMENT_WEBHOOK_SECRET");
+    expect(appSource).not.toContain("X-Webhook-Secret");
+    expect(paymentModalSource).not.toContain("PAYMENT_WEBHOOK_SECRET");
+    expect(paymentModalSource).not.toContain("X-Webhook-Secret");
+  });
+
+  it("TEST-F09-10-UI-04: PaymentModal and modal CSS have zero inline style={{, zero emojis, and clean CSS classes", () => {
+    expect(paymentModalSource).not.toContain("style={{");
+    for (const emoji of ["🛒", "🚀", "🔑", "🎉", "❌", "✅", "⚠️"]) {
+      expect(paymentModalSource).not.toContain(emoji);
+    }
+    expect(indexCss).toContain(".modal-backdrop");
+    expect(indexCss).toContain(".modal-dialog");
+    expect(indexCss).toContain(".payment-qr-box");
+    expect(indexCss).toContain(".payment-spinner");
   });
 });
